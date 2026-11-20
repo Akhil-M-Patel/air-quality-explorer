@@ -1,0 +1,174 @@
+# ==============================================================================
+# Air Quality Exposure Pattern Explorer - Pipeline Configuration
+# ==============================================================================
+
+app:
+  name: "Air Quality Exposure Pattern Explorer"
+  version: "1.0.0"
+  environment: "development"
+  log_level: "INFO"
+
+sources:
+  openaq:
+    base_url: "https://api.openaq.org/v2"
+    timeout_seconds: 15
+    max_retries: 3
+    backoff_factor: 1.5
+    rate_limit_per_minute: 60
+  open_meteo:
+    base_url: "https://archive-api.open-meteo.com/v1/archive"
+    forecast_url: "https://api.open-meteo.com/v1/forecast"
+    timeout_seconds: 15
+    max_retries: 3
+  mock_generator:
+    enabled_fallback: true
+    default_days_history: 90
+    sampling_interval_minutes: 60
+    random_seed: 42
+
+database:
+  mongodb:
+    uri: "mongodb://localhost:27017"
+    database: "air_quality_lake"
+    collections:
+      raw_measurements: "raw_measurements"
+      raw_weather: "raw_weather"
+      raw_stations: "raw_stations"
+      audit_logs: "ingestion_audit_logs"
+  postgres:
+    host: "localhost"
+    port: 5432
+    database: "air_quality_dw"
+    user: "postgres"
+    password: "password"
+    schema: "public"
+    pool_size: 10
+    max_overflow: 20
+  fallback:
+    sqlite_path: "data/air_quality_dw.db"
+    json_store_dir: "data/raw_store"
+
+stations:
+  - id: "STA-001"
+    name: "Downtown Central Plaza"
+    city: "Metropolis"
+    country: "US"
+    latitude: 40.7128
+    longitude: -74.0060
+    elevation_m: 10
+    zone_type: "Urban Commercial / High Traffic"
+    dominant_sources: ["Vehicular Emissions", "Urban Heat Island", "Street Canyon Effects"]
+    installation_date: "2021-01-15"
+  - id: "STA-002"
+    name: "Harbor Industrial Zone"
+    city: "Metropolis"
+    country: "US"
+    latitude: 40.6892
+    longitude: -74.0445
+    elevation_m: 5
+    zone_type: "Heavy Industrial / Port"
+    dominant_sources: ["Diesel Freight", "Marine Shipping", "Petrochemical Refineries", "SO2 Stacks"]
+    installation_date: "2020-06-10"
+  - id: "STA-003"
+    name: "Greenfield Residential Suburb"
+    city: "Metropolis"
+    country: "US"
+    latitude: 40.7829
+    longitude: -73.9654
+    elevation_m: 25
+    zone_type: "Suburban Residential"
+    dominant_sources: ["Residential Heating (Wood/Gas)", "Secondary Ozone Formation", "Lawn Equipment"]
+    installation_date: "2021-08-01"
+  - id: "STA-004"
+    name: "Ridgeview Forest Observatory"
+    city: "Metropolis"
+    country: "US"
+    latitude: 40.8500
+    longitude: -74.1500
+    elevation_m: 280
+    zone_type: "Rural Background / Baseline"
+    dominant_sources: ["Biogenic VOCs", "Long-Range Regional Transport", "Wildfire Smoke Inflow"]
+    installation_date: "2019-11-20"
+  - id: "STA-005"
+    name: "East River Marine Pier"
+    city: "Metropolis"
+    country: "US"
+    latitude: 40.7061
+    longitude: -73.9969
+    elevation_m: 3
+    zone_type: "Coastal Maritime"
+    dominant_sources: ["Sea Salt Aerosols", "Ferry Terminals", "Breeze Circulation Dispersion"]
+    installation_date: "2022-03-14"
+  - id: "STA-006"
+    name: "Metro University Campus"
+    city: "Metropolis"
+    country: "US"
+    latitude: 40.8075
+    longitude: -73.9626
+    elevation_m: 40
+    zone_type: "Educational / Mixed Urban"
+    dominant_sources: ["Central Boiler Plant", "Pedestrian Corridor", "Moderate Local Commute"]
+    installation_date: "2022-09-01"
+
+pollutants:
+  - code: "pm25"
+    name: "Fine Particulate Matter (PM2.5)"
+    standard_unit: "µg/m³"
+    alternate_units: ["ppm", "mg/m³"]
+  - code: "pm10"
+    name: "Coarse Particulate Matter (PM10)"
+    standard_unit: "µg/m³"
+    alternate_units: ["mg/m³"]
+  - code: "no2"
+    name: "Nitrogen Dioxide"
+    standard_unit: "µg/m³"
+    alternate_units: ["ppb", "ppm"]
+    molar_mass_g_mol: 46.0055
+  - code: "so2"
+    name: "Sulfur Dioxide"
+    standard_unit: "µg/m³"
+    alternate_units: ["ppb", "ppm"]
+    molar_mass_g_mol: 64.066
+  - code: "co"
+    name: "Carbon Monoxide"
+    standard_unit: "mg/m³"
+    alternate_units: ["ppm", "µg/m³"]
+    molar_mass_g_mol: 28.01
+  - code: "o3"
+    name: "Ground-Level Ozone"
+    standard_unit: "µg/m³"
+    alternate_units: ["ppb", "ppm"]
+    molar_mass_g_mol: 48.00
+
+weather_parameters:
+  - code: "temperature_c"
+    name: "Ambient Temperature"
+    unit: "°C"
+  - code: "relative_humidity_pct"
+    name: "Relative Humidity"
+    unit: "%"
+  - code: "wind_speed_mps"
+    name: "Wind Speed"
+    unit: "m/s"
+  - code: "wind_direction_deg"
+    name: "Wind Direction"
+    unit: "degrees"
+  - code: "surface_pressure_hpa"
+    name: "Barometric Surface Pressure"
+    unit: "hPa"
+  - code: "precipitation_mm"
+    name: "Hourly Precipitation"
+    unit: "mm"
+  - code: "solar_radiation_wm2"
+    name: "Global Horizontal Solar Irradiance"
+    unit: "W/m²"
+
+processing:
+  spark:
+    app_name: "AirQualityExposureETL"
+    master: "local[*]"
+    shuffle_partitions: 4
+    driver_memory: "2g"
+  batch:
+    chunk_size_records: 5000
+    rolling_windows_hours: [1, 8, 24]

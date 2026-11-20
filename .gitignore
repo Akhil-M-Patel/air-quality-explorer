@@ -1,0 +1,34 @@
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+
+# Environment files with credentials
+.env
+!.env.example
+
+# Virtual environments
+venv/
+env/
+.venv/
+
+# Streamlit config / cache
+.streamlit/
+
+# Local databases and raw lake files (only keep sample data)
+data/air_quality_dw.db
+data/air_quality_dw.db-journal
+data/raw_store/
+*.log
+
+# PySpark / Hadoop scratch
+metastore_db/
+derby.log
+warehouse/
+spark-warehouse/
+
+# OS artifacts
+.DS_Store
+Thumbs.db

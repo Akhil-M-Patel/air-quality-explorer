@@ -1,0 +1,92 @@
+# ==============================================================================
+# Data Quality Rules, Validation Constraints, and Sanity Checks
+# ==============================================================================
+
+physical_bounds:
+  pm25:
+    min_value: 0.0
+    max_value: 1000.0
+    max_step_delta: 250.0  # max acceptable delta per 1-hour step
+    unit: "µg/m³"
+  pm10:
+    min_value: 0.0
+    max_value: 1500.0
+    max_step_delta: 350.0
+    unit: "µg/m³"
+  no2:
+    min_value: 0.0
+    max_value: 1200.0
+    max_step_delta: 200.0
+    unit: "µg/m³"
+  so2:
+    min_value: 0.0
+    max_value: 1000.0
+    max_step_delta: 180.0
+    unit: "µg/m³"
+  co:
+    min_value: 0.0
+    max_value: 100.0
+    max_step_delta: 30.0
+    unit: "mg/m³"
+  o3:
+    min_value: 0.0
+    max_value: 500.0
+    max_step_delta: 150.0
+    unit: "µg/m³"
+  temperature_c:
+    min_value: -40.0
+    max_value: 55.0
+    max_step_delta: 15.0
+    unit: "°C"
+  relative_humidity_pct:
+    min_value: 0.0
+    max_value: 100.0
+    max_step_delta: 40.0
+    unit: "%"
+  wind_speed_mps:
+    min_value: 0.0
+    max_value: 65.0
+    max_step_delta: 25.0
+    unit: "m/s"
+  wind_direction_deg:
+    min_value: 0.0
+    max_value: 360.0
+    unit: "degrees"
+  surface_pressure_hpa:
+    min_value: 850.0
+    max_value: 1080.0
+    unit: "hPa"
+  precipitation_mm:
+    min_value: 0.0
+    max_value: 200.0
+    unit: "mm"
+  solar_radiation_wm2:
+    min_value: 0.0
+    max_value: 1400.0
+    unit: "W/m²"
+
+consistency_rules:
+  pm_ratio:
+    # Physical requirement: PM2.5 is a subset of PM10; PM2.5 <= PM10 (with 5% sensor noise margin)
+    tolerance_ratio: 1.05
+    description: "PM2.5 concentration must not exceed PM10 concentration beyond measurement tolerance."
+
+stuck_sensor_rules:
+  max_consecutive_identical_hours: 6
+  float_tolerance_epsilon: 1e-4
+  description: "Flag sensor failure if continuous reading remains completely invariant for >6 hours."
+
+missing_data_rules:
+  daily_completeness_min_pct: 75.0  # US EPA standard requires >= 75% valid hourly data for daily aggregate
+  hourly_completeness_min_records: 1
+
+outlier_detection:
+  method: "zscore_and_iqr"
+  zscore_threshold: 3.5
+  iqr_multiplier: 2.5
+  rolling_window_hours: 24
+
+standard_conditions:
+  reference_temperature_k: 298.15 # 25 °C
+  reference_pressure_kpa: 101.325 # 1 atm
+  molar_volume_liters: 24.4654     # Liters per mole of ideal gas at 25°C, 1 atm

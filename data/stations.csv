@@ -1,0 +1,7 @@
+station_id,station_name,city,state,country,latitude,longitude,elevation_m,location_type,associated_weather_station,installation_date,dominant_sources
+PUNE-SHIV,Shivajinagar Station,Pune,Maharashtra,India,18.5314,73.8446,560,Urban Commercial,Open-Meteo-Pune-Central,2017-04-01,"Vehicular Exhaust, Street Canyon Traffic, Construction"
+PCMC-BHOS,Bhosari MIDC Station,Pimpri-Chinchwad,Maharashtra,India,18.6298,73.8478,575,Heavy Industrial Corridor,Open-Meteo-PCMC-North,2018-02-15,"Industrial Boilers, Heavy Diesel Freight, Chemical Units"
+PUNE-PASH,Pashan IITM Observatory,Pune,Maharashtra,India,18.5362,73.8052,590,Institutional Green Belt,Open-Meteo-Pune-West,2016-10-10,"Secondary Photochemical Smog, Campus Commute, Biogenic VOCs"
+PCMC-NIGD,Nigdi Pradhikaran Station,Pimpri-Chinchwad,Maharashtra,India,18.6517,73.7711,585,Suburban Residential,Open-Meteo-PCMC-West,2019-06-20,"Highway NH-48 Bypass, Domestic Cooking, Local Generators"
+PUNE-KATR,Katraj Zoo Basin Station,Pune,Maharashtra,India,18.4575,73.8677,610,Suburban Mixed Basin,Open-Meteo-Pune-South,2020-01-12,"South Arterial Highway Bypass, Topographic Basin Trapping"
+PUNE-LOHE,Lohegaon Airport Station,Pune,Maharashtra,India,18.5822,73.9197,592,Aviation Mixed Urban,Open-Meteo-Pune-East,2021-08-05,"Aviation Ground Operations, East Ring Freight, Urban Sprawl"

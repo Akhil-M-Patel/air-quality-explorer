@@ -1,0 +1,286 @@
+# ==============================================================================
+# Air Quality Exposure Pattern Explorer - Thresholds & System Configuration
+# ==============================================================================
+
+app:
+  name: "Air Quality Exposure Pattern Explorer"
+  version: "1.0.0"
+  city_region: "Pune and Pimpri-Chinchwad Metropolitan Region"
+  timezone: "Asia/Kolkata"
+
+# Ingestion and API Settings
+api:
+  openaq:
+    base_url: "https://api.openaq.org/v2"
+    timeout_seconds: 15
+    max_retries: 3
+    backoff_factor: 2.0
+    city: "Pune"
+    country: "IN"
+  open_meteo:
+    base_url: "https://archive-api.open-meteo.com/v1/archive"
+    forecast_url: "https://api.open-meteo.com/v1/forecast"
+    timeout_seconds: 15
+    max_retries: 3
+
+# Monitoring Stations in Pune and Pimpri-Chinchwad (SAFAR / MPCB / CPCB)
+stations:
+  - id: "PUNE-SHIV"
+    name: "Shivajinagar, Pune"
+    city: "Pune"
+    state: "Maharashtra"
+    country: "India"
+    latitude: 18.5314
+    longitude: 73.8446
+    elevation_m: 560
+    zone_type: "Urban Commercial / High Traffic"
+    dominant_sources: ["Vehicular Exhaust", "Street Canyon Commuting", "Urban Construction"]
+    installed_year: 2017
+  - id: "PCMC-BHOS"
+    name: "Bhosari MIDC, Pimpri-Chinchwad"
+    city: "Pimpri-Chinchwad"
+    state: "Maharashtra"
+    country: "India"
+    latitude: 18.6298
+    longitude: 73.8478
+    elevation_m: 575
+    zone_type: "Heavy Industrial Corridor"
+    dominant_sources: ["Industrial Boilers", "Heavy Diesel Trucks", "Metal Processing", "Chemical Units"]
+    installed_year: 2018
+  - id: "PUNE-PASH"
+    name: "Pashan IITM, Pune"
+    city: "Pune"
+    state: "Maharashtra"
+    country: "India"
+    latitude: 18.5362
+    longitude: 73.8052
+    elevation_m: 590
+    zone_type: "Institutional / Semi-Green Belt"
+    dominant_sources: ["Secondary Photochemical Smog", "Biogenic Emissions", "Campus Commute"]
+    installed_year: 2016
+  - id: "PCMC-NIGD"
+    name: "Nigdi Pradhikaran, Pimpri-Chinchwad"
+    city: "Pimpri-Chinchwad"
+    state: "Maharashtra"
+    country: "India"
+    latitude: 18.6517
+    longitude: 73.7711
+    elevation_m: 585
+    zone_type: "Suburban Residential / Traffic Intersect"
+    dominant_sources: ["Highway Highway-48 Bypass", "Domestic Cooking", "Local Generators"]
+    installed_year: 2019
+  - id: "PUNE-KATR"
+    name: "Katraj Zoo Area, Pune"
+    city: "Pune"
+    state: "Maharashtra"
+    country: "India"
+    latitude: 18.4575
+    longitude: 73.8677
+    elevation_m: 610
+    zone_type: "Suburban Mixed / Lake Basin"
+    dominant_sources: ["South Arterial Highway Bypass", "Topographic Trapping", "Lake Humidity"]
+    installed_year: 2020
+  - id: "PUNE-LOHE"
+    name: "Lohegaon Airport, Pune"
+    city: "Pune"
+    state: "Maharashtra"
+    country: "India"
+    latitude: 18.5822
+    longitude: 73.9197
+    elevation_m: 592
+    zone_type: "Aviation / Urban Corridor"
+    dominant_sources: ["Aviation Ground Operations", "East Ring Road Freight", "Rapid Urban Sprawl"]
+    installed_year: 2021
+
+# Unit Conversion Definitions
+# Note: For gaseous pollutants at Standard Ambient Temperature and Pressure (SATP: 25°C, 101.325 kPa):
+# Concentration (µg/m³) = Concentration (ppb) * Molar_Mass (g/mol) / 24.45
+unit_conversions:
+  reference_temperature_c: 25.0
+  reference_pressure_kpa: 101.325
+  molar_volume_liters: 24.454
+  pollutants:
+    pm25:
+      canonical_unit: "µg/m³"
+      aliases: ["pm25", "pm2.5", "pm 2.5", "pm_25", "particulate_matter_2_5"]
+      conversion_factors:
+        "µg/m³": 1.0
+        "ug/m3": 1.0
+        "mg/m³": 1000.0
+        "mg/m3": 1000.0
+    pm10:
+      canonical_unit: "µg/m³"
+      aliases: ["pm10", "pm 10", "pm_10", "particulate_matter_10"]
+      conversion_factors:
+        "µg/m³": 1.0
+        "ug/m3": 1.0
+        "mg/m³": 1000.0
+        "mg/m3": 1000.0
+    no2:
+      canonical_unit: "µg/m³"
+      aliases: ["no2", "nitrogen_dioxide", "nitrogen dioxide"]
+      molar_mass_g_mol: 46.0055
+      conversion_factors:
+        "µg/m³": 1.0
+        "ug/m3": 1.0
+        "ppb": 1.8813   # 46.0055 / 24.454
+        "ppm": 1881.3
+    so2:
+      canonical_unit: "µg/m³"
+      aliases: ["so2", "sulfur_dioxide", "sulphur_dioxide", "sulfur dioxide"]
+      molar_mass_g_mol: 64.066
+      conversion_factors:
+        "µg/m³": 1.0
+        "ug/m3": 1.0
+        "ppb": 2.6199   # 64.066 / 24.454
+        "ppm": 2619.9
+    co:
+      canonical_unit: "mg/m³"
+      aliases: ["co", "carbon_monoxide", "carbon monoxide"]
+      molar_mass_g_mol: 28.010
+      conversion_factors:
+        "mg/m³": 1.0
+        "mg/m3": 1.0
+        "µg/m³": 0.001
+        "ug/m3": 0.001
+        "ppm": 1.1454   # (28.010 / 24.454) * 1.0
+        "ppb": 0.0011454
+    o3:
+      canonical_unit: "µg/m³"
+      aliases: ["o3", "ozone", "ground_level_ozone"]
+      molar_mass_g_mol: 48.000
+      conversion_factors:
+        "µg/m³": 1.0
+        "ug/m3": 1.0
+        "ppb": 1.9629   # 48.000 / 24.454
+        "ppm": 1962.9
+
+# Physical Plausibility Ranges (Sanity Filters)
+valid_ranges:
+  pm25:
+    min: 0.0
+    max: 1000.0
+    max_hourly_step: 300.0
+    unit: "µg/m³"
+  pm10:
+    min: 0.0
+    max: 1500.0
+    max_hourly_step: 450.0
+    unit: "µg/m³"
+  no2:
+    min: 0.0
+    max: 1000.0
+    max_hourly_step: 250.0
+    unit: "µg/m³"
+  so2:
+    min: 0.0
+    max: 1000.0
+    max_hourly_step: 200.0
+    unit: "µg/m³"
+  co:
+    min: 0.0
+    max: 100.0
+    max_hourly_step: 35.0
+    unit: "mg/m³"
+  o3:
+    min: 0.0
+    max: 500.0
+    max_hourly_step: 180.0
+    unit: "µg/m³"
+  temperature:
+    min: -10.0
+    max: 55.0
+    unit: "°C"
+  relative_humidity:
+    min: 0.0
+    max: 100.0
+    unit: "%"
+  wind_speed:
+    min: 0.0
+    max: 60.0
+    unit: "m/s"
+  wind_direction:
+    min: 0.0
+    max: 360.0
+    unit: "degrees"
+  precipitation:
+    min: 0.0
+    max: 200.0
+    unit: "mm"
+
+# National Ambient Air Quality Standards (Indian NAAQS) - CPCB 2009
+naaqs_limits:
+  standard_name: "Indian National Ambient Air Quality Standards (NAAQS)"
+  averaging_period: "24-hour"
+  pm25:
+    limit_24h: 60.0
+    limit_annual: 40.0
+    unit: "µg/m³"
+  pm10:
+    limit_24h: 100.0
+    limit_annual: 60.0
+    unit: "µg/m³"
+  no2:
+    limit_24h: 80.0
+    limit_annual: 40.0
+    unit: "µg/m³"
+  so2:
+    limit_24h: 80.0
+    limit_annual: 50.0
+    unit: "µg/m³"
+  co:
+    limit_8h: 2.0
+    limit_1h: 4.0
+    unit: "mg/m³"
+  o3:
+    limit_8h: 100.0
+    limit_1h: 180.0
+    unit: "µg/m³"
+
+# World Health Organization (WHO) Global Air Quality Guidelines 2021
+who_guidelines:
+  standard_name: "WHO 2021 Global Air Quality Guidelines"
+  averaging_period: "24-hour"
+  pm25:
+    guideline_24h: 15.0
+    guideline_annual: 5.0
+    interim_targets_24h: [75.0, 50.0, 37.5, 25.0, 15.0]
+    unit: "µg/m³"
+  pm10:
+    guideline_24h: 45.0
+    guideline_annual: 15.0
+    interim_targets_24h: [150.0, 100.0, 75.0, 50.0, 45.0]
+    unit: "µg/m³"
+  no2:
+    guideline_24h: 25.0
+    guideline_annual: 10.0
+    guideline_1h: 200.0
+    unit: "µg/m³"
+  so2:
+    guideline_24h: 40.0
+    guideline_10m: 500.0
+    unit: "µg/m³"
+  co:
+    guideline_24h: 4.0
+    guideline_8h: 10.0
+    guideline_1h: 35.0
+    unit: "mg/m³"
+  o3:
+    guideline_8h: 100.0
+    guideline_peak_season: 60.0
+    unit: "µg/m³"
+
+# Weather Integration Spatial and Temporal Matching Parameters
+weather_matching:
+  max_distance_km: 15.0
+  max_time_delta_minutes: 30
+  distance_decay_power: 2.0
+  earth_radius_km: 6371.0
+
+# Data Completeness and Aggregation Rules
+completeness:
+  expected_measurement_frequency_minutes: 60
+  expected_hourly_observations_per_day: 24
+  min_valid_hours_for_daily_mean: 18     # At least 18 valid hours out of 24 (75%)
+  min_completeness_pct_daily: 75.0
+  stuck_sensor_consecutive_hours: 6

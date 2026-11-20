@@ -1,0 +1,78 @@
+version: '3.8'
+
+services:
+  # ============================================================================
+  # PostgreSQL: Cleaned, Validated, and Aggregated Relational Data Warehouse
+  # ============================================================================
+  postgres:
+    image: postgres:15-alpine
+    container_name: aq_postgres_dw
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-air_quality_dw}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-air_quality_dw}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - aq_network
+
+  # ============================================================================
+  # MongoDB: Raw API Payloads and Semi-Structured Lake Storage
+  # ============================================================================
+  mongodb:
+    image: mongo:6.0
+    container_name: aq_mongodb_lake
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - aq_network
+
+  # ============================================================================
+  # Streamlit UI & Data Pipeline Runner Service
+  # ============================================================================
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aq_explorer_app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongodb:
+        condition: service_started
+    ports:
+      - "8501:8501"
+    environment:
+      - ENVIRONMENT=production
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB=air_quality_dw
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - MONGO_URI=mongodb://mongodb:27017
+      - MONGO_DB=air_quality_lake
+    volumes:
+      - ./:/workspace
+    networks:
+      - aq_network
+
+volumes:
+  postgres_data:
+  mongo_data:
+
+networks:
+  aq_network:
+    driver: bridge
