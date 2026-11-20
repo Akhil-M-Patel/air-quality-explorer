@@ -1,7 +1,10 @@
 """
 End-to-End Data Engineering Pipeline Orchestrator
-Coordinates Ingestion -> Standardization -> Validation -> Weather Integration ->
-Aggregation -> Threshold Exceedance Detection -> Idempotent Database Persistence.
+Coordinates:
+Live Ingestion (OpenAQ / Open-Meteo) -> Raw MongoDB Lake Storage ->
+Standardization -> Quality Validation & Audits -> Weather Spatial/Temporal Join ->
+PySpark / Pandas Aggregation & Exceedance Monitoring -> PostgreSQL Data Warehouse Persistence.
+No synthetic datasets or SQLite fallbacks are utilized.
 """
 
 import time
@@ -25,8 +28,8 @@ logger = get_logger("pipeline")
 
 class PipelineOrchestrator:
     """
-    Production-grade ETL pipeline orchestrator with transaction control,
-    data quality gates, audit logging, and dual-engine persistence.
+    Production-grade ETL pipeline orchestrator writing authentic data to
+    PostgreSQL Data Warehouse and MongoDB Raw Lake.
     """
 
     def __init__(self, config_dict: Optional[Dict[str, Any]] = None):
@@ -42,17 +45,22 @@ class PipelineOrchestrator:
         start_date: Optional[str] = None,
         end_date: Optional[str] = None,
         stations_to_run: Optional[List[str]] = None,
-        raw_aq_records: Optional[List[Dict[str, Any]]] = None,
-        raw_weather_records: Optional[List[Dict[str, Any]]] = None,
+        city: str = "Pune",
         use_spark: bool = False
     ) -> Dict[str, Any]:
         """
-        Executes the entire end-to-end data pipeline.
-        Can ingest from live APIs or process provided/synthetic data payloads.
+        Executes the end-to-end data pipeline:
+        1. Ingests authentic telemetry from OpenAQ & Open-Meteo into MongoDB.
+        2. Standardizes units and timestamps.
+        3. Validates against physical plausibility, continuity, and flatline rules.
+        4. Matches weather observations using Haversine distance and temporal proximity.
+        5. Computes hourly & daily aggregations enforcing the 18/24h completeness rule.
+        6. Evaluates NAAQS and WHO exceedances.
+        7. Persists datasets into PostgreSQL.
         """
         batch_id = str(uuid.uuid4())
         start_time = datetime.utcnow()
-        logger.info(f"========== Starting Pipeline Execution [Batch ID: {batch_id}] ==========")
+        logger.info(f"========== Starting Pipeline Batch [{batch_id}] ==========")
 
         log_entry = {
             "log_id": str(uuid.uuid4()),
@@ -67,57 +75,63 @@ class PipelineOrchestrator:
             "records_rejected": 0,
         }
 
+        # Check database connectivity
+        if not db_manager.is_postgres_connected:
+            err = f"PostgreSQL is offline or unreachable: {db_manager.postgres_error}. Ensure PostgreSQL service is active on port 5432."
+            logger.error(err)
+            log_entry["status"] = "FAILED"
+            log_entry["error_message"] = err
+            db_manager.log_ingestion_event(log_entry)
+            return {"status": "FAILED", "batch_id": batch_id, "error": err}
+
         try:
-            # 0. Ensure schema migrations and stations metadata exist
+            # 0. Ensure schema migrations and stations metadata exist in PostgreSQL
             db_manager.execute_schema_migration()
             stations_cfg = self.config.get("stations", [])
             stations_df = pd.DataFrame(stations_cfg)
             if not stations_df.empty:
                 stations_df = stations_df.rename(columns={"id": "station_id", "name": "station_name"})
-                # Fill missing columns for schema alignment
                 for c in ["city", "state", "country", "latitude", "longitude", "elevation_m", "location_type", "associated_weather_station", "installation_date", "dominant_sources"]:
                     if c not in stations_df.columns:
                         stations_df[c] = None
                 db_manager.upsert_stations(stations_df)
 
             # -------------------------------------------------------------
-            # STAGE 1: INGESTION
+            # STAGE 1: LIVE INGESTION
             # -------------------------------------------------------------
-            if raw_aq_records is None:
-                logger.info("Attempting ingestion from OpenAQ API...")
-                aq_records, raw_aq_payload_id = self.ingest_engine.fetch_openaq_measurements(
-                    city="Pune", start_date=start_date, end_date=end_date
-                )
-            else:
-                aq_records = raw_aq_records
-                raw_aq_payload_id = db_manager.store_raw_payload("raw_air_quality", {"records": aq_records})
+            logger.info("Stage 1: Ingesting live air quality telemetry from OpenAQ API...")
+            aq_records, raw_aq_payload_id, aq_err = self.ingest_engine.fetch_openaq_measurements(
+                city=city, start_date=start_date, end_date=end_date
+            )
 
-            if raw_weather_records is None:
-                # Fetch weather for representative coordinates in Pune
-                logger.info("Attempting ingestion from Open-Meteo Weather API...")
-                w_start = start_date or (datetime.utcnow() - timedelta(days=7)).strftime("%Y-%m-%d")
-                w_end = end_date or datetime.utcnow().strftime("%Y-%m-%d")
-                weather_records, raw_w_payload_id = self.ingest_engine.fetch_open_meteo_weather(
-                    latitude=18.5204, longitude=73.8567, start_date=w_start, end_date=w_end
-                )
-            else:
-                weather_records = raw_weather_records
-                raw_w_payload_id = db_manager.store_raw_payload("raw_weather", {"records": weather_records})
+            # Fetch weather for representative coordinates in Pune
+            logger.info("Stage 1: Ingesting live surface meteorology from Open-Meteo API...")
+            w_start = start_date or (datetime.utcnow() - timedelta(days=7)).strftime("%Y-%m-%d")
+            w_end = end_date or datetime.utcnow().strftime("%Y-%m-%d")
+            weather_records, raw_w_payload_id, w_err = self.ingest_engine.fetch_open_meteo_weather(
+                latitude=18.5204, longitude=73.8567, start_date=w_start, end_date=w_end
+            )
 
             log_entry["records_fetched"] = len(aq_records) + len(weather_records)
 
-            # Convert to DataFrames
             raw_aq_df = pd.DataFrame(aq_records)
             raw_weather_df = pd.DataFrame(weather_records)
 
             if raw_aq_df.empty:
-                logger.warning("No air quality records available for processing. Aborting pipeline turn.")
-                log_entry["status"] = "FAILED"
-                log_entry["error_message"] = "No air quality records ingested"
+                err_detail = aq_err or "No air quality measurements returned by OpenAQ API for the requested city/date range."
+                logger.warning(f"Pipeline stopped: {err_detail}")
+                log_entry["status"] = "NO_DATA_FETCHED"
+                log_entry["error_message"] = err_detail
+                log_entry["end_time"] = datetime.utcnow()
                 db_manager.log_ingestion_event(log_entry)
-                return {"status": "FAILED", "batch_id": batch_id, "error": "No air quality records ingested"}
+                return {
+                    "status": "NO_DATA_FETCHED",
+                    "batch_id": batch_id,
+                    "message": err_detail,
+                    "records_fetched": 0
+                }
 
-            # Filter stations if requested
+            # Filter stations if subset requested
             if stations_to_run and "station_id" in raw_aq_df.columns:
                 raw_aq_df = raw_aq_df[raw_aq_df["station_id"].isin(stations_to_run)]
 
@@ -128,7 +142,7 @@ class PipelineOrchestrator:
             standardized_aq_df = self.standardizer.standardize_dataframe(raw_aq_df)
             log_entry["records_standardized"] = len(standardized_aq_df)
 
-            # Standardize Weather observations
+            # Standardize and persist weather observations in PostgreSQL
             if not raw_weather_df.empty:
                 raw_weather_df["weather_id"] = [
                     f"W_{str(r.get('latitude'))[:5]}_{str(r.get('longitude'))[:5]}_{pd.to_datetime(r.get('timestamp_utc')).strftime('%Y%m%d%H%M')}"
@@ -136,9 +150,7 @@ class PipelineOrchestrator:
                 ]
                 raw_weather_df["weather_station_id"] = "Open-Meteo-Pune-Central"
                 raw_weather_df["timestamp_utc"] = pd.to_datetime(raw_weather_df["timestamp_utc"])
-                # Persist raw weather observations to PostgreSQL/SQLite
-                weather_conflict_cols = ["weather_station_id", "timestamp_utc"]
-                db_manager.upsert_dataframe(raw_weather_df, "weather_observations", weather_conflict_cols)
+                db_manager.upsert_dataframe(raw_weather_df, "weather_observations", ["weather_station_id", "timestamp_utc"])
 
             # -------------------------------------------------------------
             # STAGE 3: DATA VALIDATION & QUALITY AUDIT
@@ -156,7 +168,7 @@ class PipelineOrchestrator:
                 validated_df, raw_weather_df
             )
 
-            # Persist unmatched records
+            # Persist unmatched records in PostgreSQL
             if not unmatched_records_df.empty:
                 db_manager.upsert_dataframe(unmatched_records_df, "unmatched_records", ["unmatched_id"])
 
@@ -167,15 +179,15 @@ class PipelineOrchestrator:
             hourly_summary_df = self.aggregator.compute_hourly_summary(matched_aq_df)
             daily_summary_df = self.aggregator.compute_daily_summary(hourly_summary_df)
 
-            # Exceedances against NAAQS and WHO 2021
+            # Exceedance monitoring against NAAQS & WHO 2021
             exceedances_df, exceedance_stats = self.aggregator.calculate_exceedances(daily_summary_df)
 
             # -------------------------------------------------------------
-            # STAGE 6: IDEMPOTENT RELATIONAL PERSISTENCE
+            # STAGE 6: RELATIONAL PERSISTENCE IN POSTGRESQL
             # -------------------------------------------------------------
-            logger.info("Stage 6: Writing cleaned, validated, and aggregated datasets to Data Warehouse...")
+            logger.info("Stage 6: Writing cleaned, validated, and aggregated datasets to PostgreSQL...")
 
-            # 1. Validated readings
+            # 1. Validated Readings
             db_manager.upsert_dataframe(
                 validated_df[["reading_id", "station_id", "timestamp_utc", "timestamp_local", "pollutant",
                               "raw_value", "raw_unit", "standardized_value", "standardized_unit", "quality_flag",
@@ -229,7 +241,7 @@ class PipelineOrchestrator:
             log_entry["execution_duration_sec"] = round(duration_sec, 2)
             db_manager.log_ingestion_event(log_entry)
 
-            logger.info(f"========== Pipeline Completed Successfully in {duration_sec:.2f}s [Batch: {batch_id}] ==========")
+            logger.info(f"========== Pipeline Batch [{batch_id}] Completed Successfully in {duration_sec:.2f}s ==========")
 
             return {
                 "status": "SUCCESS",
@@ -245,7 +257,7 @@ class PipelineOrchestrator:
             }
 
         except Exception as e:
-            logger.error(f"Pipeline execution failed: {e}", exc_info=True)
+            logger.error(f"Pipeline batch failed: {e}", exc_info=True)
             log_entry["status"] = "FAILED"
             log_entry["end_time"] = datetime.utcnow()
             log_entry["error_message"] = str(e)

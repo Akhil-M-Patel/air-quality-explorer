@@ -1,6 +1,6 @@
 -- ==============================================================================
 -- Air Quality Exposure Pattern Explorer - Relational Data Warehouse Schema
--- PostgreSQL DDL (Compatible with PostgreSQL 13+ and SQLite Dialect)
+-- PostgreSQL DDL (PostgreSQL 13+)
 -- ==============================================================================
 
 -- 1. STATIONS TABLE

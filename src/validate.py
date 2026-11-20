@@ -6,7 +6,7 @@ stuck sensor detection, and interval continuity checks without silently dropping
 
 import uuid
 from typing import Dict, Any, List, Optional, Tuple
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import pandas as pd
 import numpy as np
 
@@ -54,9 +54,11 @@ class DataValidator:
             return "INVALID_TIMESTAMP", "Timestamp is null or unparseable"
         
         # Check future timestamp (allow 10m clock drift)
-        now_utc = datetime.utcnow() + timedelta(minutes=10)
+        now_utc = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=10)
         if isinstance(timestamp_utc, pd.Timestamp):
-            py_ts = timestamp_utc.to_pydatetime()
+            py_ts = timestamp_utc.tz_localize(None).to_pydatetime() if timestamp_utc.tzinfo else timestamp_utc.to_pydatetime()
+        elif hasattr(timestamp_utc, "tzinfo") and timestamp_utc.tzinfo is not None:
+            py_ts = timestamp_utc.astimezone(timezone.utc).replace(tzinfo=None)
         else:
             py_ts = timestamp_utc
 

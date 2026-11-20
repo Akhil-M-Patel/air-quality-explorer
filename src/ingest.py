@@ -1,7 +1,9 @@
 """
 Data Ingestion Module (Stage 1)
-Fetches raw measurements from OpenAQ API (air quality) and Open-Meteo API (weather),
-preserves raw payloads in MongoDB / JSON Lake, and provides a synthetic generator fallback.
+Fetches authentic atmospheric and weather observations from:
+- OpenAQ REST API (Air Quality: PM2.5, PM10, NO2, SO2, CO, O3)
+- Open-Meteo API (Surface Meteorology: Temperature, Humidity, Wind, Pressure, Precipitation)
+Raw payloads are preserved directly in MongoDB without synthetic fabrication.
 """
 
 import os
@@ -22,8 +24,8 @@ logger = get_logger("ingest")
 
 class IngestionEngine:
     """
-    Handles robust ingestion from OpenAQ and Open-Meteo APIs with retry logic,
-    rate limiting, payload persistence, and demo mode.
+    Handles live API ingestion from OpenAQ and Open-Meteo with rate limiting,
+    exponential retry backoff, and direct persistence of raw JSON payloads to MongoDB.
     """
 
     def __init__(self, config_dict: Optional[Dict[str, Any]] = None):
@@ -40,10 +42,11 @@ class IngestionEngine:
         start_date: Optional[str] = None,
         end_date: Optional[str] = None,
         limit: int = 1000
-    ) -> Tuple[List[Dict[str, Any]], str]:
+    ) -> Tuple[List[Dict[str, Any]], str, Optional[str]]:
         """
-        Fetches air quality measurements from OpenAQ API with rate limiting and retry backoff.
-        Stores raw unparsed response in MongoDB collection 'raw_air_quality'.
+        Fetches live air quality observations from OpenAQ API.
+        Persists raw unparsed JSON document directly in MongoDB collection 'raw_air_quality'.
+        Returns (records_list, payload_id, error_message).
         """
         api_key = os.getenv("OPENAQ_API_KEY", "")
         headers = {"User-Agent": "AirQualityExposureExplorer/1.0"}
@@ -63,26 +66,27 @@ class IngestionEngine:
             params["date_to"] = f"{end_date}T23:59:59Z"
 
         url = f"{self.openaq_base}/measurements"
-        records = []
         raw_payload_id = ""
+        error_msg = None
 
         try:
-            logger.info(f"Connecting to OpenAQ API: {url} with city={city}")
-            response = self.session.get(url, headers=headers, params=params, timeout=12)
+            logger.info(f"Connecting to OpenAQ API: {url} (city={city}, range={start_date} to {end_date})")
+            response = self.session.get(url, headers=headers, params=params, timeout=15)
             
             if response.status_code == 200:
                 payload = response.json()
-                # Persist raw payload in MongoDB
                 raw_payload_id = db_manager.store_raw_payload("raw_air_quality", payload)
                 results = payload.get("results", [])
-                logger.info(f"Successfully fetched {len(results)} raw records from OpenAQ API (Payload ID: {raw_payload_id})")
-                return results, raw_payload_id
+                logger.info(f"Fetched {len(results)} authentic measurements from OpenAQ API.")
+                return results, raw_payload_id, None
             else:
-                logger.warning(f"OpenAQ API returned HTTP {response.status_code}: {response.text[:200]}")
+                error_msg = f"OpenAQ API HTTP {response.status_code}: {response.text[:250]}"
+                logger.error(error_msg)
+                return [], raw_payload_id, error_msg
         except Exception as e:
-            logger.warning(f"OpenAQ API request encountered error: {e}. Switching to synthetic historical data.")
-
-        return [], raw_payload_id
+            error_msg = f"OpenAQ connection error: {e}"
+            logger.error(error_msg)
+            return [], raw_payload_id, error_msg
 
     def fetch_open_meteo_weather(
         self,
@@ -90,12 +94,13 @@ class IngestionEngine:
         longitude: float,
         start_date: str,
         end_date: str
-    ) -> Tuple[List[Dict[str, Any]], str]:
+    ) -> Tuple[List[Dict[str, Any]], str, Optional[str]]:
         """
-        Fetches hourly weather data from Open-Meteo Historical Archive API.
+        Fetches authentic surface weather data from Open-Meteo Historical Archive / Forecast API.
         Variables: temperature_2m, relative_humidity_2m, wind_speed_10m,
         wind_direction_10m, precipitation, surface_pressure.
-        Stores raw response in MongoDB collection 'raw_weather'.
+        Persists raw unparsed JSON document directly in MongoDB collection 'raw_weather'.
+        Returns (records_list, payload_id, error_message).
         """
         params = {
             "latitude": latitude,
@@ -114,14 +119,16 @@ class IngestionEngine:
         }
 
         raw_payload_id = ""
+        error_msg = None
+
         try:
-            logger.info(f"Connecting to Open-Meteo API for coordinates ({latitude}, {longitude})")
-            response = self.session.get(self.openmeteo_base, params=params, timeout=12)
+            logger.info(f"Connecting to Open-Meteo Archive API for coordinates ({latitude}, {longitude})")
+            response = self.session.get(self.openmeteo_base, params=params, timeout=15)
             
-            # If archive API fails for very recent dates, fallback to forecast/recent API
+            # If archive API has not yet finalized recent days, fallback to recent forecast API
             if response.status_code != 200:
-                logger.info("Attempting Open-Meteo forecast endpoint for recent period...")
-                response = self.session.get(self.openmeteo_forecast, params=params, timeout=12)
+                logger.info("Attempting Open-Meteo forecast endpoint for recent dates...")
+                response = self.session.get(self.openmeteo_forecast, params=params, timeout=15)
 
             if response.status_code == 200:
                 payload = response.json()
@@ -141,12 +148,15 @@ class IngestionEngine:
                         "wind_direction_deg": hourly.get("wind_direction_10m", [None])[i],
                         "precipitation_mm": hourly.get("precipitation", [None])[i],
                         "surface_pressure_hpa": hourly.get("surface_pressure", [None])[i],
+                        "source_name": "Open-Meteo"
                     })
-                logger.info(f"Successfully collected {len(records)} weather records from Open-Meteo.")
-                return records, raw_payload_id
+                logger.info(f"Fetched {len(records)} authentic weather observations from Open-Meteo.")
+                return records, raw_payload_id, None
             else:
-                logger.warning(f"Open-Meteo returned HTTP {response.status_code}: {response.text[:200]}")
+                error_msg = f"Open-Meteo HTTP {response.status_code}: {response.text[:250]}"
+                logger.error(error_msg)
+                return [], raw_payload_id, error_msg
         except Exception as e:
-            logger.warning(f"Open-Meteo API call failed: {e}")
-
-        return [], raw_payload_id
+            error_msg = f"Open-Meteo connection error: {e}"
+            logger.error(error_msg)
+            return [], raw_payload_id, error_msg
