@@ -437,9 +437,9 @@ def load_station_metadata():
 
 
 @st.cache_data(ttl=60)
-def load_kpi_summary(start_date=None, end_date=None):
+def load_kpi_summary(start_date=None, end_date=None, pollutant=None):
     """Queries precomputed data from validated_readings and from stations via dashboard_data."""
-    return dashboard_data.kpi_summary(db_manager, start_date, end_date)
+    return dashboard_data.kpi_summary(db_manager, start_date, end_date, pollutant)
 
 
 @st.cache_data(ttl=60)
@@ -651,7 +651,7 @@ if page == "Dashboard":
             default="Flagged readings", key="dashboard_mode", label_visibility="collapsed"
         )
 
-    kpis = load_kpi_summary(start_date, end_date)
+    kpis = load_kpi_summary(start_date, end_date, dashboard_pollutant)
     dashboard_stats = load_pollutant_summary(dashboard_pollutant, start_date, end_date)
     last_ingestion = get_last_ingestion_info()
     if last_ingestion and last_ingestion.get("status") == "SUCCESS":
@@ -731,7 +731,7 @@ if page == "Dashboard":
         is_exceed = exceed_val > 0
         st.markdown(f"""
         <div class="kpi-grid-card">
-            <div class="kpi-label">NAAQS Station-day Exceedances</div>
+            <div class="kpi-label">{dashboard_pollutant_label} NAAQS Exceedances</div>
             <div class="kpi-value-row">
                 <div class="kpi-value" style="color: {'#F87171' if is_exceed else '#4ADE80'};">{exceed_val}</div>
             </div>

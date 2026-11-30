@@ -17,9 +17,14 @@ def station_metadata(database: Any) -> pd.DataFrame:
     return _query(database, "SELECT * FROM stations ORDER BY station_name;")
 
 
-def kpi_summary(database: Any, start_date: Any = None, end_date: Any = None) -> Dict[str, Any]:
+def kpi_summary(
+    database: Any, start_date: Any = None, end_date: Any = None, pollutant: Optional[str] = None
+) -> Dict[str, Any]:
     date_clauses, params = _date_filters("timestamp_local", start_date, end_date)
     exceedance_clauses, exceedance_params = _date_filters("date_local", start_date, end_date)
+    if pollutant:
+        exceedance_clauses.append("pollutant = :exceedance_pollutant")
+        exceedance_params["exceedance_pollutant"] = pollutant
     query = """
         WITH reading_stats AS (
             SELECT COUNT(DISTINCT CASE WHEN quality_flag = 'VALID' THEN station_id END) AS valid_stations,
