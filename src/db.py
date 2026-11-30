@@ -5,7 +5,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Tuple
 import pandas as pd
-from sqlalchemy import create_engine, text
+from sqlalchemy import bindparam, create_engine, text
 from sqlalchemy.engine import Engine
 from dotenv import load_dotenv
 
@@ -448,6 +448,18 @@ class DatabaseManager:
                 conn.execute(text(query_str), chunk)
 
         return len(records)
+
+    def delete_exceedances_for_daily_summaries(self, daily_summary_ids: List[str]) -> int:
+        """Clear prior outcomes before re-evaluating the same station-days."""
+        if not daily_summary_ids or not self._pg_connected or self._pg_engine is None:
+            return 0
+
+        statement = text(
+            "DELETE FROM exceedances WHERE daily_summary_id IN :daily_summary_ids"
+        ).bindparams(bindparam("daily_summary_ids", expanding=True))
+        with self._pg_engine.begin() as conn:
+            result = conn.execute(statement, {"daily_summary_ids": daily_summary_ids})
+        return max(0, result.rowcount or 0)
 
     def fetch_dataframe(self, query: str, params: Optional[Dict[str, Any]] = None) -> pd.DataFrame:
         """Executes a parameterized SQL query against PostgreSQL and returns a DataFrame."""

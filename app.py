@@ -731,14 +731,14 @@ if page == "Dashboard":
         is_exceed = exceed_val > 0
         st.markdown(f"""
         <div class="kpi-grid-card">
-            <div class="kpi-label">NAAQS Exceedances</div>
+            <div class="kpi-label">NAAQS Station-day Exceedances</div>
             <div class="kpi-value-row">
                 <div class="kpi-value" style="color: {'#F87171' if is_exceed else '#4ADE80'};">{exceed_val}</div>
             </div>
             <div class="kpi-bar-bg">
                 <div class="{'kpi-bar-fill-warn' if is_exceed else 'kpi-bar-fill-green'}" style="width: {min(100, exceed_val * 5)}%;"></div>
             </div>
-            <div class="kpi-caption">Station-days > statutory limits</div>
+            <div class="kpi-caption">Selected dates · requires 18 valid hours/day</div>
         </div>
         """, unsafe_allow_html=True)
 
@@ -1480,7 +1480,9 @@ elif page == "Pipeline":
                         st.cache_data.clear()
                         st.success(
                             f"Pipeline completed. Loaded and validated {records_count} records "
-                            f"in {res.get('duration_seconds', 0.0)}s. Dashboard data has been refreshed."
+                            f"in {res.get('duration_seconds', 0.0)}s, with "
+                            f"{res.get('exceedance_records', 0)} recalculated exceedance records. "
+                            "Dashboard data has been refreshed."
                         )
                     elif status == "NO_DATA_FETCHED":
                         st.warning(res.get("message", "The source returned no air-quality records for this request."))

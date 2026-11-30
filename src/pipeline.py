@@ -211,6 +211,12 @@ class PipelineOrchestrator:
             # 3. Daily Summary
             if not daily_summary_df.empty:
                 db_manager.upsert_dataframe(daily_summary_df, "daily_summary", ["daily_summary_id"])
+                # Recalculate this batch's station-days from scratch. This
+                # prevents old exceedances from surviving after the latest
+                # readings bring a daily mean below its threshold.
+                db_manager.delete_exceedances_for_daily_summaries(
+                    daily_summary_df["daily_summary_id"].astype(str).tolist()
+                )
 
             # 4. Exceedances
             if not exceedances_df.empty:
