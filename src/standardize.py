@@ -1,12 +1,5 @@
-"""
-Data Standardization Module (Stage 2)
-Standardizes pollutant aliases, units, timestamps, and station identifiers.
-Preserves original raw values and original units for auditability.
-"""
-
 import math
-from typing import Dict, Any, Optional, Tuple, Union
-from datetime import datetime, timezone
+from typing import Dict, Any, Optional, Tuple, List
 import pandas as pd
 import numpy as np
 
@@ -25,12 +18,9 @@ class Standardizer:
         self.config = config_dict or load_config()
         self.unit_conv_cfg = self.config.get("unit_conversions", {})
         self.pollutant_cfg = self.unit_conv_cfg.get("pollutants", {})
-        self.stations_cfg = self.config.get("stations", [])
         
         # Build alias map for pollutant names
         self.pollutant_alias_map = self._build_pollutant_alias_map()
-        # Build station alias map
-        self.station_alias_map = self._build_station_alias_map()
 
     def _build_pollutant_alias_map(self) -> Dict[str, str]:
         alias_map = {}
@@ -52,28 +42,6 @@ class Standardizer:
             alias_map[k] = v
         return alias_map
 
-    def _build_station_alias_map(self) -> Dict[str, str]:
-        station_map = {}
-        for st in self.stations_cfg:
-            sid = st["id"]
-            station_map[sid.lower()] = sid
-            station_map[st["name"].lower()] = sid
-            if "Shivajinagar" in st["name"]:
-                station_map["shivajinagar"] = sid
-                station_map["shiva"] = sid
-            elif "Bhosari" in st["name"]:
-                station_map["bhosari"] = sid
-            elif "Pashan" in st["name"]:
-                station_map["pashan"] = sid
-            elif "Nigdi" in st["name"]:
-                station_map["nigdi"] = sid
-            elif "Katraj" in st["name"]:
-                station_map["katraj"] = sid
-            elif "Lohegaon" in st["name"]:
-                station_map["lohegaon"] = sid
-                station_map["pune airport"] = sid
-        return station_map
-
     def canonicalize_pollutant(self, raw_pollutant: str) -> Optional[str]:
         """Maps any pollutant variant to canonical identifier: pm25, pm10, no2, so2, co, o3."""
         if not raw_pollutant:
@@ -88,15 +56,9 @@ class Standardizer:
         return None
 
     def canonicalize_station(self, raw_station: str) -> Optional[str]:
-        """Maps station name or variant to canonical station_id (e.g. PUNE-SHIV)."""
+        """Normalizes an OpenAQ-provided station ID without remapping it."""
         if not raw_station:
             return None
-        clean = str(raw_station).lower().strip()
-        if clean in self.station_alias_map:
-            return self.station_alias_map[clean]
-        for alias, sid in self.station_alias_map.items():
-            if alias in clean or clean in alias:
-                return sid
         return str(raw_station).strip().upper()
 
     def convert_unit(self, value: Optional[float], raw_unit: str, pollutant: str) -> Tuple[Optional[float], str]:
@@ -196,15 +158,93 @@ class Standardizer:
         }
 
     def standardize_dataframe(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Processes an entire DataFrame of measurements into standardized schema."""
+        """Processes an entire DataFrame of measurements into standardized schema using vectorized transformations."""
         if df.empty:
             return pd.DataFrame()
 
-        records = df.to_dict(orient="records")
-        standardized = [self.standardize_measurement_row(r) for r in records]
-        res_df = pd.DataFrame(standardized)
+        # Helper to coalesce columns row-wise across heterogeneous schemas
+        def _coalesce_cols(candidates: List[str], default=None) -> pd.Series:
+            res = None
+            for col in candidates:
+                if col in df.columns:
+                    s = df[col].copy()
+                    if s.dtype == object or pd.api.types.is_string_dtype(s):
+                        s = s.replace(r"^\s*$", np.nan, regex=True)
+                    if res is None:
+                        res = s
+                    else:
+                        res = res.combine_first(s)
+            if res is None:
+                return pd.Series([default] * len(df), index=df.index)
+            return res
 
-        # Drop rows where station or pollutant could not be resolved
+        # Vectorized pollutant mapping
+        raw_pol = _coalesce_cols(["pollutant", "parameter"], default=None)
+        canonical_pollutants = raw_pol.map(self.canonicalize_pollutant)
+
+        # Vectorized station canonicalization
+        raw_st = _coalesce_cols(["station_id", "location", "station_name"], default=None)
+        canonical_stations = raw_st.map(self.canonicalize_station)
+
+        # Vectorized raw numeric value parsing
+        raw_val_series = _coalesce_cols(["value", "raw_value"], default=np.nan)
+        raw_numeric = pd.to_numeric(raw_val_series, errors="coerce")
+
+        # Vectorized raw unit cleaning
+        raw_unit_series = _coalesce_cols(["unit", "units", "raw_unit"], default="")
+        raw_unit = raw_unit_series.fillna("").astype(str).str.strip()
+
+        # Vectorized timestamp parsing
+        raw_ts = _coalesce_cols(["timestamp_utc", "date.utc", "timestamp", "date", "datetime"], default=None)
+        ts_utc = pd.to_datetime(raw_ts, utc=True, errors="coerce").dt.tz_localize(None)
+        ts_local = ts_utc + pd.Timedelta(hours=5, minutes=30)
+
+        # Vectorized unit conversion by distinct (pollutant, unit) combinations
+        standardized_val = raw_numeric.copy()
+        standardized_unit = pd.Series(["µg/m³"] * len(df), index=df.index, dtype=object)
+
+        combo_tuples = list(zip(canonical_pollutants, raw_unit))
+        unique_combos = set(combo_tuples)
+        conv_cache = {}
+        for pol, u in unique_combos:
+            if pol is not None:
+                factor_val, std_u = self.convert_unit(1.0, u, pol)
+                conv_cache[(pol, u)] = (factor_val if factor_val is not None else 1.0, std_u)
+            else:
+                conv_cache[(pol, u)] = (1.0, "µg/m³")
+
+        combo_series = pd.Series(combo_tuples, index=df.index)
+        for (pol, u), (factor, std_u) in conv_cache.items():
+            mask = combo_series == (pol, u)
+            if mask.any():
+                standardized_val.loc[mask] = (raw_numeric.loc[mask] * factor).round(4)
+                standardized_unit.loc[mask] = std_u
+
+        # Vectorized reading identifier generation
+        valid_id_mask = canonical_stations.notna() & ts_utc.notna() & canonical_pollutants.notna()
+        ts_str = ts_utc.dt.strftime('%Y%m%d%H%M')
+        reading_ids = pd.Series([None] * len(df), index=df.index, dtype=object)
+        reading_ids.loc[valid_id_mask] = (
+            canonical_stations.loc[valid_id_mask].astype(str) + "_" +
+            ts_str.loc[valid_id_mask] + "_" +
+            canonical_pollutants.loc[valid_id_mask].astype(str)
+        )
+
+        res_df = pd.DataFrame({
+            "reading_id": reading_ids,
+            "station_id": canonical_stations,
+            "timestamp_utc": ts_utc,
+            "timestamp_local": ts_local,
+            "pollutant": canonical_pollutants,
+            "raw_value": raw_numeric,
+            "raw_unit": raw_unit,
+            "standardized_value": standardized_val,
+            "standardized_unit": standardized_unit,
+            "source_name": df["source_name"] if "source_name" in df.columns else "OpenAQ",
+            "source_payload_id": df["source_payload_id"] if "source_payload_id" in df.columns else None,
+        })
+
+        # Drop rows where station or pollutant or timestamp could not be resolved
         res_df = res_df.dropna(subset=["station_id", "pollutant", "timestamp_utc"])
         
         # Deduplicate on (station_id, timestamp_utc, pollutant) keeping last

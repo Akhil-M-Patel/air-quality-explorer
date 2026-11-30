@@ -1,21 +1,17 @@
-"""
-Utility functions for configuration loading, logging, geospatial distance calculation,
-and calendar metadata enrichment.
-"""
-
 import os
+import sys
 import math
 import logging
 from pathlib import Path
 from typing import Dict, Any, Union, Tuple, Optional
-from datetime import datetime, timezone
+from datetime import datetime
 import yaml
 import pandas as pd
 import holidays
 
 # Default paths
 BASE_DIR = Path(__file__).resolve().parent.parent
-CONFIG_PATH = BASE_DIR / "config" / "thresholds.yaml"
+CONFIG_PATH = BASE_DIR / "config" / "pipeline_config.yaml"
 LOG_DIR = BASE_DIR / "logs"
 
 
@@ -69,13 +65,13 @@ def get_cached_holidays(country: str = "IN", subdiv: str = "MH"):
 
 def load_config(config_file: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
     """
-    Loads YAML configuration containing thresholds, stations, conversion factors,
-    and matching rules.
+    Loads YAML configuration containing thresholds, API settings, conversion
+    factors, and matching rules.
     """
     target_path = Path(config_file) if config_file else CONFIG_PATH
     if not target_path.exists():
         logger.warning(f"Configuration file not found at {target_path}. Looking in fallback config...")
-        alt_path = BASE_DIR / "config" / "pipeline_config.yaml"
+        alt_path = BASE_DIR / "config" / "thresholds.yaml"
         if alt_path.exists():
             target_path = alt_path
         else:
@@ -84,6 +80,42 @@ def load_config(config_file: Optional[Union[str, Path]] = None) -> Dict[str, Any
     with open(target_path, "r", encoding="utf-8") as f:
         config = yaml.safe_load(f)
     return config
+
+
+def get_config(config_file: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
+    """
+    Interface contract alias for load_config(), providing a single canonical source of truth.
+    """
+    return load_config(config_file)
+
+
+def get_spark_session(app_name: str = "AirQualityExposureETL") -> Optional[Any]:
+    try:
+        if "PYSPARK_PYTHON" not in os.environ:
+            os.environ["PYSPARK_PYTHON"] = sys.executable
+        if "PYSPARK_DRIVER_PYTHON" not in os.environ:
+            os.environ["PYSPARK_DRIVER_PYTHON"] = sys.executable
+
+        from pyspark.sql import SparkSession
+
+        master = os.getenv("SPARK_MASTER", "local[*]")
+        memory = os.getenv("SPARK_DRIVER_MEMORY", "2g")
+
+        spark = (
+            SparkSession.builder
+            .appName(app_name)
+            .master(master)
+            .config("spark.driver.memory", memory)
+            .config("spark.sql.shuffle.partitions", "4")
+            .config("spark.ui.enabled", "false")
+            .getOrCreate()
+        )
+        spark.sparkContext.setLogLevel("WARN")
+        logger.info(f"PySpark SparkSession '{app_name}' initialized successfully (master={master}, memory={memory}).")
+        return spark
+    except Exception as e:
+        logger.warning(f"PySpark session unavailable or JVM socket unreached: {e}. Falling back to vectorized Pandas processing.")
+        return None
 
 
 def calculate_haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:

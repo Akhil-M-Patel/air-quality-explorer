@@ -65,21 +65,19 @@ def test_unit_conversion_co_ppm_to_mg_m3(standardizer):
 
 
 def test_station_canonicalization(standardizer):
-    """Test station alias normalization."""
-    assert standardizer.canonicalize_station("Shivajinagar Station") == "PUNE-SHIV"
-    assert standardizer.canonicalize_station("Bhosari MIDC") == "PCMC-BHOS"
-    assert standardizer.canonicalize_station("PASHAN") == "PUNE-PASH"
-    assert standardizer.canonicalize_station("Nigdi Pradhikaran") == "PCMC-NIGD"
+    """Keep station IDs assigned by OpenAQ rather than remapping local aliases."""
+    assert standardizer.canonicalize_station("openaq-123") == "OPENAQ-123"
+    assert standardizer.canonicalize_station("OPENAQ-987") == "OPENAQ-987"
 
 
 def test_standardize_dataframe_null_and_duplicates(standardizer):
     """Test DataFrame standardization, null preservation, and deduplication."""
     sample_data = pd.DataFrame([
-        {"station_id": "PUNE-SHIV", "pollutant": "PM2.5", "value": 45.0, "unit": "µg/m³", "timestamp_utc": "2026-10-01 10:00:00"},
+        {"station_id": "OPENAQ-123", "pollutant": "PM2.5", "value": 45.0, "unit": "µg/m³", "timestamp_utc": "2026-10-01 10:00:00"},
         # Duplicate observation
-        {"station_id": "PUNE-SHIV", "pollutant": "pm25", "value": 45.0, "unit": "µg/m³", "timestamp_utc": "2026-10-01 10:00:00"},
+        {"station_id": "OPENAQ-123", "pollutant": "pm25", "value": 45.0, "unit": "µg/m³", "timestamp_utc": "2026-10-01 10:00:00"},
         # Different pollutant
-        {"station_id": "PUNE-SHIV", "pollutant": "NO2", "value": 20.0, "unit": "ppb", "timestamp_utc": "2026-10-01 10:00:00"},
+        {"station_id": "OPENAQ-123", "pollutant": "NO2", "value": 20.0, "unit": "ppb", "timestamp_utc": "2026-10-01 10:00:00"},
     ])
 
     res = standardizer.standardize_dataframe(sample_data)
@@ -87,3 +85,23 @@ def test_standardize_dataframe_null_and_duplicates(standardizer):
     assert len(res) == 2
     assert "reading_id" in res.columns
     assert res[res["pollutant"] == "pm25"]["standardized_value"].iloc[0] == 45.0
+
+
+def test_standardize_heterogeneous_column_aliases(standardizer):
+    """
+    Test that batches with mixed column names (e.g. 'pollutant' vs 'parameter',
+    'station_id' vs 'location', 'value' vs 'raw_value') coalesce properly row-wise
+    without dropping records.
+    """
+    sample_data = pd.DataFrame([
+        {"station_id": "OPENAQ-123", "pollutant": "PM2.5", "value": 45.0, "unit": "µg/m³", "timestamp_utc": "2026-10-01 10:00:00"},
+        {"location": "OPENAQ-456", "parameter": "PM10", "raw_value": 85.0, "raw_unit": "µg/m³", "date": "2026-10-01 10:00:00"},
+        {"station_name": "OPENAQ-789", "parameter": "NO2", "value": 25.0, "units": "ppb", "date.utc": "2026-10-01 10:00:00"},
+    ])
+
+    res = standardizer.standardize_dataframe(sample_data)
+    assert len(res) == 3
+    stations = set(res["station_id"])
+    pollutants = set(res["pollutant"])
+    assert stations == {"OPENAQ-123", "OPENAQ-456", "OPENAQ-789"}
+    assert pollutants == {"pm25", "pm10", "no2"}

@@ -1,8 +1,3 @@
--- ==============================================================================
--- Air Quality Exposure Pattern Explorer - Relational Data Warehouse Schema
--- PostgreSQL DDL (PostgreSQL 13+)
--- ==============================================================================
-
 -- 1. STATIONS TABLE
 CREATE TABLE IF NOT EXISTS stations (
     station_id VARCHAR(32) PRIMARY KEY,
@@ -221,3 +216,39 @@ CREATE INDEX IF NOT EXISTS idx_exceedances_date ON exceedances (date_local, poll
 CREATE INDEX IF NOT EXISTS idx_exceedances_station ON exceedances (station_id);
 CREATE INDEX IF NOT EXISTS idx_dq_batch ON data_quality_reports (batch_id);
 CREATE INDEX IF NOT EXISTS idx_ingest_batch ON ingestion_logs (batch_id);
+
+
+-- 10. USERS TABLE (Authentication & Role-Based Access Control)
+
+CREATE TABLE IF NOT EXISTS users (
+    user_id VARCHAR(64) PRIMARY KEY,
+    username VARCHAR(64) NOT NULL UNIQUE,
+    email VARCHAR(128) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    role VARCHAR(32) NOT NULL DEFAULT 'ANALYST',     -- 'ADMIN' or 'ANALYST'
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    last_login TIMESTAMP,
+    CONSTRAINT chk_user_role CHECK (role IN ('ADMIN', 'ANALYST'))
+);
+
+
+-- 11. USER SESSIONS TABLE (PostgreSQL-backed Session Store with Expiration)
+
+CREATE TABLE IF NOT EXISTS user_sessions (
+    session_id VARCHAR(128) PRIMARY KEY,
+    user_id VARCHAR(64) NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMP NOT NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    ip_address VARCHAR(64),
+    user_agent TEXT
+);
+
+-- Authentication and Session Query Optimization Indexes
+CREATE INDEX IF NOT EXISTS idx_users_username ON users (username);
+CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
+CREATE INDEX IF NOT EXISTS idx_users_role_active ON users (role, is_active);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON user_sessions (user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_lookup ON user_sessions (session_id, is_active, expires_at);

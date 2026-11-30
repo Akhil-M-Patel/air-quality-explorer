@@ -14,8 +14,9 @@ venv/
 env/
 .venv/
 
-# Streamlit config / cache
-.streamlit/
+# Streamlit secrets / cache
+.streamlit/secrets.toml
+.streamlit/.cache/
 
 # Local databases and raw lake files (only keep sample data)
 data/air_quality_dw.db
@@ -32,3 +33,6 @@ spark-warehouse/
 # OS artifacts
 .DS_Store
 Thumbs.db
+
+# Local Codex workspace metadata
+.agents/

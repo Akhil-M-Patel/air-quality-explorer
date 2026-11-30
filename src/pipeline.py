@@ -1,20 +1,10 @@
-"""
-End-to-End Data Engineering Pipeline Orchestrator
-Coordinates:
-Live Ingestion (OpenAQ / Open-Meteo) -> Raw MongoDB Lake Storage ->
-Standardization -> Quality Validation & Audits -> Weather Spatial/Temporal Join ->
-PySpark / Pandas Aggregation & Exceedance Monitoring -> PostgreSQL Data Warehouse Persistence.
-No synthetic datasets or SQLite fallbacks are utilized.
-"""
-
-import time
 import uuid
-from typing import Dict, Any, List, Optional, Tuple
-from datetime import datetime, date, timedelta
+from typing import Dict, Any, List, Optional
+from datetime import datetime, timedelta
 import pandas as pd
 from dotenv import load_dotenv
 
-from src.utils import get_logger, load_config
+from src.utils import get_logger, load_config, get_spark_session
 from src.db import db_manager
 from src.ingest import IngestionEngine
 from src.standardize import Standardizer
@@ -85,16 +75,12 @@ class PipelineOrchestrator:
             return {"status": "FAILED", "batch_id": batch_id, "error": err}
 
         try:
-            # 0. Ensure schema migrations and stations metadata exist in PostgreSQL
+            # 0. Ensure schema migrations exist. Station metadata is inserted
+            # exclusively from the OpenAQ locations returned below.
             db_manager.execute_schema_migration()
-            stations_cfg = self.config.get("stations", [])
-            stations_df = pd.DataFrame(stations_cfg)
-            if not stations_df.empty:
-                stations_df = stations_df.rename(columns={"id": "station_id", "name": "station_name"})
-                for c in ["city", "state", "country", "latitude", "longitude", "elevation_m", "location_type", "associated_weather_station", "installation_date", "dominant_sources"]:
-                    if c not in stations_df.columns:
-                        stations_df[c] = None
-                db_manager.upsert_stations(stations_df)
+            removed_demo_records = db_manager.remove_non_openaq_data()
+            if removed_demo_records:
+                logger.info("Removed %s legacy non-OpenAQ records.", removed_demo_records)
 
             # -------------------------------------------------------------
             # STAGE 1: LIVE INGESTION
@@ -104,19 +90,7 @@ class PipelineOrchestrator:
                 city=city, start_date=start_date, end_date=end_date
             )
 
-            # Fetch weather for representative coordinates in Pune
-            logger.info("Stage 1: Ingesting live surface meteorology from Open-Meteo API...")
-            w_start = start_date or (datetime.utcnow() - timedelta(days=7)).strftime("%Y-%m-%d")
-            w_end = end_date or datetime.utcnow().strftime("%Y-%m-%d")
-            weather_records, raw_w_payload_id, w_err = self.ingest_engine.fetch_open_meteo_weather(
-                latitude=18.5204, longitude=73.8567, start_date=w_start, end_date=w_end
-            )
-
-            log_entry["records_fetched"] = len(aq_records) + len(weather_records)
-
             raw_aq_df = pd.DataFrame(aq_records)
-            raw_weather_df = pd.DataFrame(weather_records)
-
             if raw_aq_df.empty:
                 err_detail = aq_err or "No air quality measurements returned by OpenAQ API for the requested city/date range."
                 logger.warning(f"Pipeline stopped: {err_detail}")
@@ -130,6 +104,30 @@ class PipelineOrchestrator:
                     "message": err_detail,
                     "records_fetched": 0
                 }
+
+            raw_aq_df["source_payload_id"] = raw_aq_payload_id
+            discovered_stations = pd.DataFrame(self.ingest_engine.discovered_stations)
+            if not discovered_stations.empty:
+                db_manager.upsert_stations(discovered_stations)
+
+            # Fetch weather for the measurement period so historic OpenAQ records
+            # are matched to contemporaneous meteorology rather than today's weather.
+            logger.info("Stage 1: Ingesting live surface meteorology from Open-Meteo API...")
+            observed_times = pd.to_datetime(raw_aq_df.get("timestamp_utc"), utc=True, errors="coerce").dropna()
+            w_start = start_date or (
+                observed_times.min().strftime("%Y-%m-%d") if not observed_times.empty
+                else (datetime.utcnow() - timedelta(days=7)).strftime("%Y-%m-%d")
+            )
+            w_end = end_date or (
+                observed_times.max().strftime("%Y-%m-%d") if not observed_times.empty
+                else datetime.utcnow().strftime("%Y-%m-%d")
+            )
+            weather_records, raw_w_payload_id, w_err = self.ingest_engine.fetch_open_meteo_weather(
+                latitude=18.5204, longitude=73.8567, start_date=w_start, end_date=w_end
+            )
+
+            log_entry["records_fetched"] = len(aq_records) + len(weather_records)
+            raw_weather_df = pd.DataFrame(weather_records)
 
             # Filter stations if subset requested
             if stations_to_run and "station_id" in raw_aq_df.columns:
@@ -176,7 +174,17 @@ class PipelineOrchestrator:
             # STAGE 5: AGGREGATIONS & EXCEEDANCES
             # -------------------------------------------------------------
             logger.info("Stage 5: Computing hourly and daily summaries with 18/24h completeness rule...")
-            hourly_summary_df = self.aggregator.compute_hourly_summary(matched_aq_df)
+            if use_spark:
+                logger.info("PySpark execution requested: initializing distributed transformation engine...")
+                spark = get_spark_session()
+                if spark is not None:
+                    hourly_summary_df = self.aggregator.execute_spark_aggregation(spark, matched_aq_df)
+                else:
+                    logger.info("PySpark session unavailable. Executing Stage 5 via optimized vectorized Pandas engine...")
+                    hourly_summary_df = self.aggregator.compute_hourly_summary(matched_aq_df)
+            else:
+                hourly_summary_df = self.aggregator.compute_hourly_summary(matched_aq_df)
+
             daily_summary_df = self.aggregator.compute_daily_summary(hourly_summary_df)
 
             # Exceedance monitoring against NAAQS & WHO 2021

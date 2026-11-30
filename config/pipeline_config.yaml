@@ -1,20 +1,44 @@
 # ==============================================================================
-# Air Quality Exposure Pattern Explorer - Pipeline Configuration
+# Air Quality Exposure Pattern Explorer - Master System Configuration
 # ==============================================================================
 
 app:
   name: "Air Quality Exposure Pattern Explorer"
   version: "1.0.0"
+  city_region: "Pune and Pimpri-Chinchwad Metropolitan Region"
+  timezone: "Asia/Kolkata"
   environment: "development"
   log_level: "INFO"
 
 sources:
   openaq:
-    base_url: "https://api.openaq.org/v2"
+    base_url: "https://api.openaq.org/v3"
     timeout_seconds: 15
     max_retries: 3
-    backoff_factor: 1.5
+    backoff_factor: 2.0
     rate_limit_per_minute: 60
+    city: "Pune"
+    country: "IN"
+    latitude: 18.5204
+    longitude: 73.8567
+    radius_meters: 25000
+  open_meteo:
+    base_url: "https://archive-api.open-meteo.com/v1/archive"
+    forecast_url: "https://api.open-meteo.com/v1/forecast"
+    timeout_seconds: 15
+    max_retries: 3
+
+api:
+  openaq:
+    base_url: "https://api.openaq.org/v3"
+    timeout_seconds: 15
+    max_retries: 3
+    backoff_factor: 2.0
+    city: "Pune"
+    country: "IN"
+    latitude: 18.5204
+    longitude: 73.8567
+    radius_meters: 25000
   open_meteo:
     base_url: "https://archive-api.open-meteo.com/v1/archive"
     forecast_url: "https://api.open-meteo.com/v1/forecast"
@@ -35,84 +59,9 @@ database:
     port: 5432
     database: "air_quality_dw"
     user: "postgres"
-    password: "password"
     schema: "public"
     pool_size: 10
     max_overflow: 20
-
-stations:
-  - id: "PUNE-SHIV"
-    name: "Shivajinagar Station"
-    city: "Pune"
-    state: "Maharashtra"
-    country: "India"
-    latitude: 18.5314
-    longitude: 73.8446
-    elevation_m: 560
-    location_type: "Urban Commercial"
-    associated_weather_station: "Open-Meteo-Pune-Central"
-    dominant_sources: ["Vehicular Exhaust", "Street Canyon Traffic", "Construction"]
-    installation_date: "2017-04-01"
-  - id: "PCMC-BHOS"
-    name: "Bhosari MIDC Station"
-    city: "Pimpri-Chinchwad"
-    state: "Maharashtra"
-    country: "India"
-    latitude: 18.6298
-    longitude: 73.8478
-    elevation_m: 575
-    location_type: "Heavy Industrial Corridor"
-    associated_weather_station: "Open-Meteo-PCMC-North"
-    dominant_sources: ["Industrial Boilers", "Heavy Diesel Freight", "Chemical Units"]
-    installation_date: "2018-02-15"
-  - id: "PUNE-PASH"
-    name: "Pashan IITM Observatory"
-    city: "Pune"
-    state: "Maharashtra"
-    country: "India"
-    latitude: 18.5362
-    longitude: 73.8052
-    elevation_m: 590
-    location_type: "Institutional Green Belt"
-    associated_weather_station: "Open-Meteo-Pune-West"
-    dominant_sources: ["Secondary Photochemical Smog", "Campus Commute", "Biogenic VOCs"]
-    installation_date: "2016-10-10"
-  - id: "PCMC-NIGD"
-    name: "Nigdi Pradhikaran Station"
-    city: "Pimpri-Chinchwad"
-    state: "Maharashtra"
-    country: "India"
-    latitude: 18.6517
-    longitude: 73.7711
-    elevation_m: 585
-    location_type: "Suburban Residential"
-    associated_weather_station: "Open-Meteo-PCMC-West"
-    dominant_sources: ["Highway NH-48 Bypass", "Domestic Cooking", "Local Generators"]
-    installation_date: "2019-06-20"
-  - id: "PUNE-KATR"
-    name: "Katraj Zoo Basin Station"
-    city: "Pune"
-    state: "Maharashtra"
-    country: "India"
-    latitude: 18.4575
-    longitude: 73.8677
-    elevation_m: 610
-    location_type: "Suburban Mixed Basin"
-    associated_weather_station: "Open-Meteo-Pune-South"
-    dominant_sources: ["South Arterial Highway Bypass", "Topographic Basin Trapping"]
-    installation_date: "2020-01-12"
-  - id: "PUNE-LOHE"
-    name: "Lohegaon Airport Station"
-    city: "Pune"
-    state: "Maharashtra"
-    country: "India"
-    latitude: 18.5822
-    longitude: 73.9197
-    elevation_m: 592
-    location_type: "Aviation Mixed Urban"
-    associated_weather_station: "Open-Meteo-Pune-East"
-    dominant_sources: ["Aviation Ground Operations", "East Ring Freight", "Urban Sprawl"]
-    installation_date: "2021-08-05"
 
 pollutants:
   - code: "pm25"
@@ -166,6 +115,263 @@ weather_parameters:
   - code: "solar_radiation_wm2"
     name: "Global Horizontal Solar Irradiance"
     unit: "W/m²"
+
+unit_conversions:
+  reference_temperature_c: 25.0
+  reference_pressure_kpa: 101.325
+  molar_volume_liters: 24.454
+  pollutants:
+    pm25:
+      canonical_unit: "µg/m³"
+      aliases: ["pm25", "pm2.5", "pm 2.5", "pm_25", "particulate_matter_2_5"]
+      conversion_factors:
+        "µg/m³": 1.0
+        "ug/m3": 1.0
+        "mg/m³": 1000.0
+        "mg/m3": 1000.0
+    pm10:
+      canonical_unit: "µg/m³"
+      aliases: ["pm10", "pm 10", "pm_10", "particulate_matter_10"]
+      conversion_factors:
+        "µg/m³": 1.0
+        "ug/m3": 1.0
+        "mg/m³": 1000.0
+        "mg/m3": 1000.0
+    no2:
+      canonical_unit: "µg/m³"
+      aliases: ["no2", "nitrogen_dioxide", "nitrogen dioxide"]
+      molar_mass_g_mol: 46.0055
+      conversion_factors:
+        "µg/m³": 1.0
+        "ug/m3": 1.0
+        "ppb": 1.8813   # 46.0055 / 24.454
+        "ppm": 1881.3
+    so2:
+      canonical_unit: "µg/m³"
+      aliases: ["so2", "sulfur_dioxide", "sulphur_dioxide", "sulfur dioxide"]
+      molar_mass_g_mol: 64.066
+      conversion_factors:
+        "µg/m³": 1.0
+        "ug/m3": 1.0
+        "ppb": 2.6199   # 64.066 / 24.454
+        "ppm": 2619.9
+    co:
+      canonical_unit: "mg/m³"
+      aliases: ["co", "carbon_monoxide", "carbon monoxide"]
+      molar_mass_g_mol: 28.010
+      conversion_factors:
+        "mg/m³": 1.0
+        "mg/m3": 1.0
+        "µg/m³": 0.001
+        "ug/m3": 0.001
+        "ppm": 1.1454   # (28.010 / 24.454) * 1.0
+        "ppb": 0.0011454
+    o3:
+      canonical_unit: "µg/m³"
+      aliases: ["o3", "ozone", "ground_level_ozone"]
+      molar_mass_g_mol: 48.000
+      conversion_factors:
+        "µg/m³": 1.0
+        "ug/m3": 1.0
+        "ppb": 1.9629   # 48.000 / 24.454
+        "ppm": 1962.9
+
+valid_ranges:
+  pm25:
+    min: 0.0
+    max: 1000.0
+    max_hourly_step: 300.0
+    unit: "µg/m³"
+  pm10:
+    min: 0.0
+    max: 1500.0
+    max_hourly_step: 450.0
+    unit: "µg/m³"
+  no2:
+    min: 0.0
+    max: 1000.0
+    max_hourly_step: 250.0
+    unit: "µg/m³"
+  so2:
+    min: 0.0
+    max: 1000.0
+    max_hourly_step: 200.0
+    unit: "µg/m³"
+  co:
+    min: 0.0
+    max: 100.0
+    max_hourly_step: 35.0
+    unit: "mg/m³"
+  o3:
+    min: 0.0
+    max: 500.0
+    max_hourly_step: 180.0
+    unit: "µg/m³"
+  temperature:
+    min: -10.0
+    max: 55.0
+    unit: "°C"
+  relative_humidity:
+    min: 0.0
+    max: 100.0
+    unit: "%"
+  wind_speed:
+    min: 0.0
+    max: 60.0
+    unit: "m/s"
+  wind_direction:
+    min: 0.0
+    max: 360.0
+    unit: "degrees"
+  precipitation:
+    min: 0.0
+    max: 200.0
+    unit: "mm"
+
+naaqs_limits:
+  standard_name: "Indian National Ambient Air Quality Standards (NAAQS)"
+  averaging_period: "24-hour"
+  pm25:
+    limit_24h: 60.0
+    limit_annual: 40.0
+    unit: "µg/m³"
+  pm10:
+    limit_24h: 100.0
+    limit_annual: 60.0
+    unit: "µg/m³"
+  no2:
+    limit_24h: 80.0
+    limit_annual: 40.0
+    unit: "µg/m³"
+  so2:
+    limit_24h: 80.0
+    limit_annual: 50.0
+    unit: "µg/m³"
+  co:
+    limit_8h: 2.0
+    limit_1h: 4.0
+    unit: "mg/m³"
+  o3:
+    limit_8h: 100.0
+    limit_1h: 180.0
+    unit: "µg/m³"
+
+who_guidelines:
+  standard_name: "WHO 2021 Global Air Quality Guidelines"
+  averaging_period: "24-hour"
+  pm25:
+    guideline_24h: 15.0
+    guideline_annual: 5.0
+    interim_targets_24h: [75.0, 50.0, 37.5, 25.0, 15.0]
+    unit: "µg/m³"
+  pm10:
+    guideline_24h: 45.0
+    guideline_annual: 15.0
+    interim_targets_24h: [150.0, 100.0, 75.0, 50.0, 45.0]
+    unit: "µg/m³"
+  no2:
+    guideline_24h: 25.0
+    guideline_annual: 10.0
+    guideline_1h: 200.0
+    unit: "µg/m³"
+  so2:
+    guideline_24h: 40.0
+    guideline_10m: 500.0
+    unit: "µg/m³"
+  co:
+    guideline_24h: 4.0
+    guideline_8h: 10.0
+    guideline_1h: 35.0
+    unit: "mg/m³"
+  o3:
+    guideline_8h: 100.0
+    guideline_peak_season: 60.0
+    unit: "µg/m³"
+
+epa_naaqs:
+  name: "US Environmental Protection Agency (EPA) NAAQS & AQI Breakpoints"
+  aqi_categories:
+    - category: "Good"
+      index_range: [0, 50]
+      color: "#00E400"
+      pm25_range: [0.0, 12.0]
+      pm10_range: [0.0, 54.0]
+      no2_range: [0.0, 53.0]
+      so2_range: [0.0, 35.0]
+      co_range: [0.0, 4.4]
+      o3_range: [0.0, 54.0]
+      advisory: "Air quality is satisfactory, and air pollution poses little or no risk."
+    - category: "Moderate"
+      index_range: [51, 100]
+      color: "#FFFF00"
+      pm25_range: [12.1, 35.4]
+      pm10_range: [55.0, 154.0]
+      no2_range: [54.0, 100.0]
+      so2_range: [36.0, 75.0]
+      co_range: [4.5, 9.4]
+      o3_range: [55.0, 70.0]
+      advisory: "Air quality is acceptable; however, unusually sensitive people should consider limiting prolonged outdoor exertion."
+    - category: "Unhealthy for Sensitive Groups"
+      index_range: [101, 150]
+      color: "#FF7E00"
+      pm25_range: [35.5, 55.4]
+      pm10_range: [155.0, 254.0]
+      no2_range: [101.0, 360.0]
+      so2_range: [76.0, 185.0]
+      co_range: [9.5, 12.4]
+      o3_range: [71.0, 85.0]
+      advisory: "Members of sensitive groups (children, elderly, asthmatics) may experience health effects. General public less likely affected."
+    - category: "Unhealthy"
+      index_range: [151, 200]
+      color: "#FF0000"
+      pm25_range: [55.5, 150.4]
+      pm10_range: [255.0, 354.0]
+      no2_range: [361.0, 649.0]
+      so2_range: [186.0, 304.0]
+      co_range: [12.5, 15.4]
+      o3_range: [86.0, 105.0]
+      advisory: "Some members of the general public may experience health effects; sensitive groups may experience more serious effects."
+    - category: "Very Unhealthy"
+      index_range: [201, 300]
+      color: "#8F3F97"
+      pm25_range: [150.5, 250.4]
+      pm10_range: [355.0, 424.0]
+      no2_range: [650.0, 1249.0]
+      so2_range: [305.0, 604.0]
+      co_range: [15.5, 30.4]
+      o3_range: [106.0, 200.0]
+      advisory: "Health alert: The risk of health effects is increased for everyone. Avoid strenuous outdoor activities."
+    - category: "Hazardous"
+      index_range: [301, 500]
+      color: "#7E0023"
+      pm25_range: [250.5, 500.0]
+      pm10_range: [425.0, 604.0]
+      no2_range: [1250.0, 2049.0]
+      so2_range: [605.0, 1004.0]
+      co_range: [30.5, 50.4]
+      o3_range: [201.0, 400.0]
+      advisory: "Health warning of emergency conditions: Everyone is more likely to be affected. Remain indoors."
+
+exposure_risk_weights:
+  pm25: 0.35
+  pm10: 0.15
+  no2: 0.20
+  o3: 0.15
+  so2: 0.10
+  co: 0.05
+
+weather_matching:
+  max_distance_km: 15.0
+  max_time_delta_minutes: 30
+  distance_decay_power: 2.0
+  earth_radius_km: 6371.0
+
+completeness:
+  expected_measurement_frequency_minutes: 60
+  expected_hourly_observations_per_day: 24
+  min_valid_hours_for_daily_mean: 18     # At least 18 valid hours out of 24 (75%)
+  min_completeness_pct_daily: 75.0
+  stuck_sensor_consecutive_hours: 6
 
 processing:
   spark:

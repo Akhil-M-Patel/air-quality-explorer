@@ -151,3 +151,72 @@ def test_threshold_exceedance_naaqs_vs_who(aggregator):
     assert len(pm10_naaqs) == 0
     assert len(pm10_who) == 1
     assert pm10_who["exceedance_amount"].iloc[0] == 35.0  # 80 - 45
+
+
+def test_hourly_completeness_with_missing_values(aggregator):
+    """
+    Test that missing values (standardized_value is NaN) are counted in total observations,
+    ensuring hourly completeness is not artificially inflated to 100%.
+    """
+    import numpy as np
+    base_time = pd.to_datetime("2026-10-01 10:00:00")
+    readings = pd.DataFrame([
+        {"station_id": "PUNE-SHIV", "timestamp_utc": base_time, "pollutant": "pm25", "standardized_value": 25.0, "quality_flag": "VALID"},
+        {"station_id": "PUNE-SHIV", "timestamp_utc": base_time, "pollutant": "pm10", "standardized_value": np.nan, "quality_flag": "MISSING_VALUE"},
+        {"station_id": "PUNE-SHIV", "timestamp_utc": base_time, "pollutant": "no2", "standardized_value": np.nan, "quality_flag": "MISSING_VALUE"},
+        {"station_id": "PUNE-SHIV", "timestamp_utc": base_time, "pollutant": "so2", "standardized_value": np.nan, "quality_flag": "MISSING_VALUE"},
+    ])
+
+    hourly = aggregator.compute_hourly_summary(readings)
+    assert len(hourly) == 1
+    assert hourly["valid_observation_count"].iloc[0] == 1
+    # 1 valid out of 4 total observations = 25.0%
+    assert hourly["hourly_completeness_pct"].iloc[0] == 25.0
+
+
+def test_spark_aggregation_fallback_when_none(aggregator):
+    """
+    Test that execute_spark_aggregation falls back gracefully to
+    vectorized compute_hourly_summary when spark_session is None.
+    """
+    base_time = pd.to_datetime("2026-10-01 08:00:00")
+    readings = pd.DataFrame([
+        {"station_id": "PUNE-SHIV", "timestamp_utc": base_time, "pollutant": "pm25", "standardized_value": 50.0, "quality_flag": "VALID"},
+        {"station_id": "PUNE-SHIV", "timestamp_utc": base_time, "pollutant": "pm10", "standardized_value": 110.0, "quality_flag": "VALID"},
+    ])
+    result = aggregator.execute_spark_aggregation(None, readings)
+    assert not result.empty
+    assert result["station_id"].iloc[0] == "PUNE-SHIV"
+    assert result["pm25_mean"].iloc[0] == 50.0
+
+
+def test_pyspark_aggregation_execution(aggregator):
+    """
+    Test genuine PySpark distributed aggregation transformation.
+    Verifies that execute_spark_aggregation leverages PySpark DataFrames,
+    groupBy, and pivots, returning a populated DataFrame.
+    Gracefully skips if JVM socket or PySpark is blocked/unavailable in the current environment.
+    """
+    from src.utils import get_spark_session
+
+    spark = get_spark_session("PySparkUnitTest")
+    if spark is None:
+        pytest.skip("PySpark / JVM runtime unavailable in current execution environment")
+
+    base_time = pd.to_datetime("2026-10-01 08:00:00")
+    readings = pd.DataFrame([
+        {"station_id": "PUNE-SHIV", "timestamp_utc": base_time, "pollutant": "pm25", "standardized_value": 55.0, "quality_flag": "VALID"},
+        {"station_id": "PUNE-SHIV", "timestamp_utc": base_time, "pollutant": "pm10", "standardized_value": 115.0, "quality_flag": "VALID"},
+        {"station_id": "PUNE-SHIV", "timestamp_utc": base_time, "pollutant": "no2", "standardized_value": 42.0, "quality_flag": "VALID"},
+    ])
+
+    result_df = aggregator.execute_spark_aggregation(spark, readings)
+    assert not result_df.empty
+    assert len(result_df) == 1
+    assert result_df["station_id"].iloc[0] == "PUNE-SHIV"
+    assert result_df["pm25_mean"].iloc[0] == 55.0
+    assert result_df["pm10_mean"].iloc[0] == 115.0
+    assert result_df["no2_mean"].iloc[0] == 42.0
+    assert "hourly_summary_id" in result_df.columns
+    assert "season" in result_df.columns
+    assert result_df["season"].iloc[0] == "Post-Monsoon"

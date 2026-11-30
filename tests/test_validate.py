@@ -103,3 +103,35 @@ def test_missing_interval_detection(validator):
     missing_df = validator.detect_missing_intervals(df)
     assert len(missing_df) == 2  # Hours 2 and 3
     assert (missing_df["quality_flag"] == "MISSING_INTERVAL").all()
+
+
+def test_mixed_timezone_validation(validator):
+    """Test that timestamps with mixed timezone offsets parse without AttributeError."""
+    df = pd.DataFrame([
+        {"reading_id": "r1", "station_id": "PUNE-SHIV", "timestamp_utc": "2026-10-01 10:00:00+00:00", "pollutant": "pm25", "standardized_value": 25.0},
+        {"reading_id": "r2", "station_id": "PUNE-SHIV", "timestamp_utc": "2026-10-01 15:30:00+05:30", "pollutant": "pm25", "standardized_value": 25.0},
+    ])
+    validated, stats = validator.validate_dataframe(df, include_missing_intervals=False)
+    assert stats["valid_records"] == 2
+    assert (validated["quality_flag"] == "VALID").all()
+
+
+def test_unregistered_pollutant_bounds_validation(validator):
+    """Test that unconfigured pollutants fall back to default physical bounds [0.0, 1000.0]."""
+    df = pd.DataFrame([
+        {"reading_id": "r1", "station_id": "PUNE-SHIV", "timestamp_utc": "2026-10-01 10:00:00", "pollutant": "nh3", "standardized_value": 5000.0},
+    ])
+    validated, stats = validator.validate_dataframe(df, include_missing_intervals=False)
+    assert validated["quality_flag"].iloc[0] == "OUT_OF_RANGE"
+    assert "exceeds physical bounds [0.0, 1000.0]" in validated["flag_reason"].iloc[0]
+
+
+def test_missing_interval_with_string_timestamps(validator):
+    """Test that continuous string timestamps do not produce false MISSING_INTERVAL records."""
+    df = pd.DataFrame([
+        {"station_id": "PUNE-SHIV", "pollutant": "pm25", "timestamp_utc": "2026-10-01 10:00:00", "standardized_value": 25.0},
+        {"station_id": "PUNE-SHIV", "pollutant": "pm25", "timestamp_utc": "2026-10-01 11:00:00", "standardized_value": 25.0},
+        {"station_id": "PUNE-SHIV", "pollutant": "pm25", "timestamp_utc": "2026-10-01 12:00:00", "standardized_value": 25.0},
+    ])
+    missing = validator.detect_missing_intervals(df)
+    assert len(missing) == 0

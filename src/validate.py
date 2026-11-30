@@ -1,14 +1,7 @@
-"""
-Data Validation and Quality Assurance Module (Stage 3)
-Applies configurable physical plausibility constraints, negative checks,
-stuck sensor detection, and interval continuity checks without silently dropping data.
-"""
-
 import uuid
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, Optional, Tuple
 from datetime import datetime, timedelta, timezone
 import pandas as pd
-import numpy as np
 
 from src.utils import get_logger, load_config
 
@@ -29,6 +22,14 @@ class DataValidator:
         valid_stations = self.config.get("stations", [])
         self.valid_station_ids = {s["id"] for s in valid_stations}
 
+    @staticmethod
+    def _is_registered_openaq_station(station_id: Any, source_name: Any) -> bool:
+        """Accept station IDs created from an authenticated OpenAQ v3 location response."""
+        return (
+            str(source_name).strip().lower() == "openaq v3"
+            and str(station_id).strip().upper().startswith("OPENAQ-")
+        )
+
     def validate_reading_record(self, record: Dict[str, Any]) -> Tuple[str, Optional[str]]:
         """
         Validates an individual measurement record.
@@ -46,7 +47,12 @@ class DataValidator:
         val = record.get("standardized_value")
 
         # 1. Unexpected station
-        if station_id and self.valid_station_ids and station_id not in self.valid_station_ids:
+        if (
+            station_id
+            and self.valid_station_ids
+            and station_id not in self.valid_station_ids
+            and not self._is_registered_openaq_station(station_id, record.get("source_name"))
+        ):
             return "UNEXPECTED_STATION", f"Station ID '{station_id}' not in recognized station registry"
 
         # 2. Timestamp validity
@@ -55,7 +61,13 @@ class DataValidator:
         
         # Check future timestamp (allow 10m clock drift)
         now_utc = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=10)
-        if isinstance(timestamp_utc, pd.Timestamp):
+        if isinstance(timestamp_utc, str):
+            try:
+                parsed_ts = pd.to_datetime(timestamp_utc, utc=True)
+                py_ts = parsed_ts.tz_localize(None).to_pydatetime()
+            except Exception:
+                return "INVALID_TIMESTAMP", "Timestamp is null or unparseable"
+        elif isinstance(timestamp_utc, pd.Timestamp):
             py_ts = timestamp_utc.tz_localize(None).to_pydatetime() if timestamp_utc.tzinfo else timestamp_utc.to_pydatetime()
         elif hasattr(timestamp_utc, "tzinfo") and timestamp_utc.tzinfo is not None:
             py_ts = timestamp_utc.astimezone(timezone.utc).replace(tzinfo=None)
@@ -122,52 +134,53 @@ class DataValidator:
         Detects missing hourly measurement gaps between min and max observed timestamps
         for each station and pollutant, producing explicit MISSING_INTERVAL records.
         """
-        if df.empty or "timestamp_utc" not in df.columns:
+        if df.empty or "timestamp_utc" not in df.columns or "station_id" not in df.columns or "pollutant" not in df.columns:
             return pd.DataFrame()
 
-        missing_records = []
-        stations = df["station_id"].dropna().unique()
-        pollutants = df["pollutant"].dropna().unique()
+        df = df.copy()
+        if not pd.api.types.is_datetime64_any_dtype(df["timestamp_utc"]):
+            df["timestamp_utc"] = pd.to_datetime(df["timestamp_utc"], utc=True, errors="coerce").dt.tz_localize(None)
 
-        for st in stations:
-            st_df = df[df["station_id"] == st]
-            for pol in pollutants:
-                st_pol_df = st_df[st_df["pollutant"] == pol]
-                if st_pol_df.empty:
-                    continue
-                
-                min_t = st_pol_df["timestamp_utc"].min()
-                max_t = st_pol_df["timestamp_utc"].max()
+        df = df[df["timestamp_utc"].notna()]
+        if df.empty:
+            return pd.DataFrame()
 
-                # Generate full expected range
-                expected_range = pd.date_range(start=min_t, end=max_t, freq=expected_freq)
-                actual_times = set(st_pol_df["timestamp_utc"])
+        missing_dfs = []
+        for (st, pol), st_pol_df in df.groupby(["station_id", "pollutant"]):
+            min_t = st_pol_df["timestamp_utc"].min()
+            max_t = st_pol_df["timestamp_utc"].max()
+            if pd.isna(min_t) or pd.isna(max_t) or min_t == max_t:
+                continue
 
-                missing_times = [t for t in expected_range if t not in actual_times]
-                for mt in missing_times:
-                    rec_id = f"{st}_{mt.strftime('%Y%m%d%H%M')}_{pol}_missing"
-                    missing_records.append({
-                        "reading_id": rec_id,
-                        "station_id": st,
-                        "timestamp_utc": mt,
-                        "timestamp_local": mt + pd.Timedelta(hours=5, minutes=30),
-                        "pollutant": pol,
-                        "raw_value": None,
-                        "raw_unit": "µg/m³" if pol != "co" else "mg/m³",
-                        "standardized_value": None,
-                        "standardized_unit": "µg/m³" if pol != "co" else "mg/m³",
-                        "quality_flag": "MISSING_INTERVAL",
-                        "flag_reason": "Expected continuous hourly reading was missing from source station",
-                        "source_name": "PipelineAudit",
-                        "source_payload_id": None
-                    })
+            expected_range = pd.date_range(start=min_t, end=max_t, freq=expected_freq)
+            actual_times = pd.DatetimeIndex(st_pol_df["timestamp_utc"].unique())
+            missing_times = expected_range.difference(actual_times)
+            if len(missing_times) > 0:
+                missing_group = pd.DataFrame({
+                    "reading_id": [f"{st}_{mt.strftime('%Y%m%d%H%M')}_{pol}_missing" for mt in missing_times],
+                    "station_id": st,
+                    "timestamp_utc": missing_times,
+                    "timestamp_local": missing_times + pd.Timedelta(hours=5, minutes=30),
+                    "pollutant": pol,
+                    "raw_value": None,
+                    "raw_unit": "µg/m³" if pol != "co" else "mg/m³",
+                    "standardized_value": None,
+                    "standardized_unit": "µg/m³" if pol != "co" else "mg/m³",
+                    "quality_flag": "MISSING_INTERVAL",
+                    "flag_reason": "Expected continuous hourly reading was missing from source station",
+                    "source_name": "PipelineAudit",
+                    "source_payload_id": None
+                })
+                missing_dfs.append(missing_group)
 
-        return pd.DataFrame(missing_records)
+        if missing_dfs:
+            return pd.concat(missing_dfs, ignore_index=True)
+        return pd.DataFrame()
 
     def validate_dataframe(self, df: pd.DataFrame, include_missing_intervals: bool = True) -> Tuple[pd.DataFrame, Dict[str, Any]]:
         """
-        Executes full validation suite on standardized DataFrame:
-        - Row-level constraint checks
+        Executes full validation suite on standardized DataFrame using vectorized operations:
+        - Row-level constraint checks (vectorized boolean masks)
         - Duplicate detection
         - Stuck sensor detection
         - Missing interval synthesis
@@ -177,21 +190,106 @@ class DataValidator:
             return pd.DataFrame(), {"total_records": 0, "valid_records": 0, "valid_pct": 0.0}
 
         df = df.copy()
+        n_rows = len(df)
+        flags = pd.Series(["VALID"] * n_rows, index=df.index, dtype=object)
+        reasons = pd.Series([None] * n_rows, index=df.index, dtype=object)
 
-        # Duplicate detection (flag duplicate entries)
+        # 0. Duplicate detection (flag duplicate entries)
         is_dup = df.duplicated(subset=["station_id", "timestamp_utc", "pollutant"], keep="first")
-        
-        flags = []
-        reasons = []
+        flags.loc[is_dup] = "DUPLICATE"
+        reasons.loc[is_dup] = "Duplicate station-timestamp-pollutant observation"
+        unresolved = ~is_dup
 
-        for idx, row in df.iterrows():
-            if is_dup.loc[idx]:
-                flags.append("DUPLICATE")
-                reasons.append("Duplicate station-timestamp-pollutant observation")
-            else:
-                flag, reason = self.validate_reading_record(row)
-                flags.append(flag)
-                reasons.append(reason)
+        # 1. Unexpected station
+        if self.valid_station_ids and "station_id" in df.columns:
+            openaq_mask = (
+                df["station_id"].astype(str).str.upper().str.startswith("OPENAQ-")
+                & df.get("source_name", pd.Series("", index=df.index)).astype(str).str.lower().eq("openaq v3")
+            )
+            unexp_mask = (
+                unresolved
+                & df["station_id"].notna()
+                & (~df["station_id"].isin(self.valid_station_ids))
+                & (~openaq_mask)
+            )
+            if unexp_mask.any():
+                flags.loc[unexp_mask] = "UNEXPECTED_STATION"
+                reasons.loc[unexp_mask] = df.loc[unexp_mask, "station_id"].map(
+                    lambda sid: f"Station ID '{sid}' not in recognized station registry"
+                )
+                unresolved = unresolved & (~unexp_mask)
+
+        # 2. Timestamp validity
+        if "timestamp_utc" in df.columns:
+            df["timestamp_utc"] = pd.to_datetime(df["timestamp_utc"], utc=True, errors="coerce").dt.tz_localize(None)
+            ts_series = df["timestamp_utc"]
+            null_ts_mask = unresolved & ts_series.isna()
+            if null_ts_mask.any():
+                flags.loc[null_ts_mask] = "INVALID_TIMESTAMP"
+                reasons.loc[null_ts_mask] = "Timestamp is null or unparseable"
+                unresolved = unresolved & (~null_ts_mask)
+
+            now_utc = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=10)
+            future_mask = unresolved & (ts_series > now_utc)
+            if future_mask.any():
+                flags.loc[future_mask] = "INVALID_TIMESTAMP"
+                reasons.loc[future_mask] = ts_series.loc[future_mask].map(
+                    lambda t: f"Observation timestamp {t} is in the future"
+                )
+                unresolved = unresolved & (~future_mask)
+
+            old_mask = unresolved & (ts_series.dt.year < 2000)
+            if old_mask.any():
+                flags.loc[old_mask] = "INVALID_TIMESTAMP"
+                reasons.loc[old_mask] = ts_series.loc[old_mask].map(
+                    lambda t: f"Timestamp year {t.year} precedes modern monitoring era"
+                )
+                unresolved = unresolved & (~old_mask)
+
+        # 3. Missing Value
+        val_series = df["standardized_value"] if "standardized_value" in df.columns else pd.Series([None] * n_rows, index=df.index)
+        val_numeric = pd.to_numeric(val_series, errors="coerce")
+        null_val_mask = unresolved & (val_series.isna() | val_numeric.isna())
+        if null_val_mask.any():
+            flags.loc[null_val_mask] = "MISSING_VALUE"
+            reasons.loc[null_val_mask] = "Concentration measurement is null or NaN"
+            unresolved = unresolved & (~null_val_mask)
+
+        # 4. Negative values (< 0.0)
+        neg_mask = unresolved & (val_numeric < 0.0)
+        if neg_mask.any():
+            flags.loc[neg_mask] = "OUT_OF_RANGE"
+            reasons.loc[neg_mask] = val_numeric.loc[neg_mask].map(
+                lambda v: f"Negative concentration ({v} < 0.0)"
+            )
+            unresolved = unresolved & (~neg_mask)
+
+        # 5. Out of range per pollutant bounds
+        if "pollutant" in df.columns:
+            for pol, bounds in self.ranges.items():
+                min_b = bounds.get("min", 0.0)
+                max_b = bounds.get("max", 1000.0)
+                bound_mask = unresolved & (df["pollutant"] == pol) & ((val_numeric < min_b) | (val_numeric > max_b))
+                if bound_mask.any():
+                    flags.loc[bound_mask] = "OUT_OF_RANGE"
+                    reasons.loc[bound_mask] = val_numeric.loc[bound_mask].map(
+                        lambda v, p=pol, mb=min_b, xb=max_b: f"Value {v} exceeds physical bounds [{mb}, {xb}] for {p}"
+                    )
+                    unresolved = unresolved & (~bound_mask)
+
+            # Default bounds check for pollutants not explicitly configured in self.ranges
+            unreg_mask = unresolved & (~df["pollutant"].isin(self.ranges.keys()))
+            if unreg_mask.any():
+                default_min = 0.0
+                default_max = 1000.0
+                out_unreg = unreg_mask & ((val_numeric < default_min) | (val_numeric > default_max))
+                if out_unreg.any():
+                    flags.loc[out_unreg] = "OUT_OF_RANGE"
+                    reasons.loc[out_unreg] = [
+                        f"Value {v} exceeds physical bounds [{default_min}, {default_max}] for {p}"
+                        for v, p in zip(val_numeric.loc[out_unreg], df.loc[out_unreg, "pollutant"])
+                    ]
+                    unresolved = unresolved & (~out_unreg)
 
         df["quality_flag"] = flags
         df["flag_reason"] = reasons
@@ -228,7 +326,7 @@ class DataValidator:
             "invalid_timestamp_count": invalid_ts,
             "missing_interval_count": missing_intervals,
             "stuck_sensor_count": stuck_cnt,
-            "generated_at": datetime.utcnow().isoformat()
+            "generated_at": datetime.now(timezone.utc).isoformat()
         }
 
         logger.info(f"Data Quality Audit Completed: {valid_cnt}/{total} valid ({valid_pct}%). Flags: "

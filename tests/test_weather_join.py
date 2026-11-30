@@ -122,3 +122,46 @@ def test_rejection_time_delta_exceeds_threshold(weather_integrator):
     assert stats["successfully_matched"] == 0
     assert stats["unmatched_records"] == 1
     assert "time delta" in unmatched_df["rejection_reason"].iloc[0]
+
+
+def test_weather_integration_no_cartesian_product_on_varying_coords(weather_integrator):
+    """
+    Test that observations for the same station-timestamp with non-uniform coordinates
+    (e.g. one valid lat/lon, one None) do not trigger Cartesian product row duplication.
+    """
+    aq = pd.DataFrame([
+        {"reading_id": "r1", "station_id": "UNKNOWN", "timestamp_utc": "2026-03-01 10:00:00", "latitude": 18.5, "longitude": 73.8, "pollutant": "pm25"},
+        {"reading_id": "r2", "station_id": "UNKNOWN", "timestamp_utc": "2026-03-01 10:00:00", "latitude": None, "longitude": None, "pollutant": "pm10"},
+    ])
+    w = pd.DataFrame([{
+        "weather_id": "w1", "station_id": "W1", "timestamp_utc": "2026-03-01 10:00:00",
+        "latitude": 18.5, "longitude": 73.8, "temperature_c": 25.0, "relative_humidity_pct": 50.0,
+        "wind_speed_mps": 2.0, "wind_direction_deg": 180.0, "surface_pressure_hpa": 1010.0, "precipitation_mm": 0.0
+    }])
+
+    res, unmatched, stats = weather_integrator.match_observations(aq, w)
+    assert len(res) == len(aq) == 2
+    assert stats["successfully_matched"] == 2
+    assert stats["unmatched_records"] == 0
+
+
+def test_weather_integration_configurable_time_delta_window():
+    """
+    Test that configured max_time_delta_minutes > 60 min (e.g. 90 min) expands candidate window
+    and matches observations within allowable tolerance.
+    """
+    wi90 = WeatherIntegrator(config_dict={"weather_matching": {"max_time_delta_minutes": 90, "max_distance_km": 15.0}})
+    aq = pd.DataFrame([{
+        "reading_id": "r1", "station_id": "PUNE-SHIV", "timestamp_utc": "2026-10-01 11:15:00",
+        "pollutant": "pm25", "standardized_value": 25.0, "latitude": 18.5314, "longitude": 73.8446
+    }])
+    w = pd.DataFrame([{
+        "weather_id": "w1", "weather_station_id": "W1", "timestamp_utc": "2026-10-01 10:00:00",
+        "latitude": 18.5314, "longitude": 73.8446, "temperature_c": 25.0, "relative_humidity_pct": 50.0,
+        "wind_speed_mps": 2.0, "wind_direction_deg": 180.0, "surface_pressure_hpa": 1010.0, "precipitation_mm": 0.0
+    }])
+
+    res, unmatched, stats = wi90.match_observations(aq, w)
+    assert stats["successfully_matched"] == 1
+    assert stats["unmatched_records"] == 0
+    assert bool(res["weather_matched"].iloc[0]) is True

@@ -1,7 +1,8 @@
 """
 Database Initialization and Migration Script
-Executes PostgreSQL schema migrations, creates tables and B-tree indexes,
-and seeds the monitoring station registry from data/stations.csv.
+Executes PostgreSQL schema migrations and creates tables and B-tree indexes.
+Station metadata is created only from locations returned by OpenAQ during
+ingestion.
 """
 
 import sys
@@ -11,14 +12,10 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 
-import pandas as pd
 from src.utils import get_logger
 from src.db import db_manager
 
 logger = get_logger("init_db")
-STATIONS_CSV = BASE_DIR / "data" / "stations.csv"
-
-
 def initialize_database():
     print("==================================================================")
     print("Air Quality Exposure Pattern Explorer — Database Initializer")
@@ -40,16 +37,12 @@ def initialize_database():
     print("[+] Schema migration completed successfully.")
 
     # 2. Seed station metadata
-    print("[2/2] Seeding monitoring stations metadata...")
-    if STATIONS_CSV.exists():
-        st_df = pd.read_csv(STATIONS_CSV)
-        seeded_count = db_manager.upsert_stations(st_df)
-        print(f"[+] Successfully seeded {seeded_count} monitoring stations into PostgreSQL 'stations' table.")
-    else:
-        print(f"[-] Stations CSV not found at {STATIONS_CSV}")
+    print("[2/2] Removing legacy demo records...")
+    removed_count = db_manager.remove_non_openaq_data()
+    print(f"[+] Removed {removed_count} non-OpenAQ records.")
 
     print("==================================================================")
-    print("Database is ready for live pipeline ingestion and queries!")
+    print("Database is ready for OpenAQ ingestion and queries!")
     print("==================================================================")
     return True
 
