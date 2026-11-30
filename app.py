@@ -1137,7 +1137,7 @@ elif page == "Time-Series":
 # PAGE 4: EXCEEDANCES (EXCEEDANCE MONITORING)
 # ==============================================================================
 elif page == "Exceedances":
-    st.markdown("## 🚨 Pollutant Threshold Exceedances (NAAQS vs WHO)")
+    st.markdown("## 🚨 All Pollutant Threshold Exceedances (NAAQS vs WHO)")
     
     st.markdown("""
     <div style='background-color:#141715; border-left:4px solid #38BDF8; padding:12px 16px; border-radius:0 8px 8px 0; margin-bottom:16px;'>
@@ -1147,13 +1147,15 @@ elif page == "Exceedances":
     </div>
     """, unsafe_allow_html=True)
 
-    exceed_df = load_exceedance_data(tuple(selected_stations) if selected_stations else (), selected_pollutant)
+    # This page is an overall audit: it deliberately includes every station
+    # and pollutant. The Dashboard card remains filtered to its selector.
+    exceed_df = load_exceedance_data()
     
     if exceed_df.empty:
         st.markdown("""
         <div class="empty-state-box">
             <h3>No Exceedance Incidents Found</h3>
-            <p>No threshold exceedances recorded for the current filter criteria.</p>
+            <p>No threshold exceedances have been recorded yet.</p>
         </div>
         """, unsafe_allow_html=True)
     else:
