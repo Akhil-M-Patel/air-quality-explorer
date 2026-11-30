@@ -7,6 +7,8 @@ Aesthetic: Modern Ultra-Dark Environmental Intelligence (CropLens DVL Design Sys
 """
 
 import sys
+import os
+import hmac
 from pathlib import Path
 from datetime import datetime, date, timezone
 from typing import Dict, Any
@@ -505,17 +507,38 @@ with st.sidebar:
     </div>
     """, unsafe_allow_html=True)
 
+    admin_access_code = os.getenv("ADMIN_ACCESS_CODE", "")
+    if "admin_tools_unlocked" not in st.session_state:
+        st.session_state.admin_tools_unlocked = False
+
+    if admin_access_code and not st.session_state.admin_tools_unlocked:
+        with st.expander("Administrator access"):
+            entered_code = st.text_input("Access code", type="password", key="admin_access_code_input")
+            if entered_code:
+                if hmac.compare_digest(entered_code, admin_access_code):
+                    st.session_state.admin_tools_unlocked = True
+                    st.rerun()
+                else:
+                    st.caption("Invalid access code.")
+    elif st.session_state.admin_tools_unlocked:
+        if st.button("Lock administrator tools", width="stretch"):
+            st.session_state.admin_tools_unlocked = False
+            st.rerun()
+
     navigation_items = [
         ("Dashboard", ":material/dashboard:"),
         ("Stations", ":material/location_on:"),
         ("Time-Series", ":material/show_chart:"),
         ("Exceedances", ":material/warning_amber:"),
-        ("Data Explorer", ":material/travel_explore:"),
-        ("Pipeline", ":material/account_tree:"),
     ]
+    if st.session_state.admin_tools_unlocked:
+        navigation_items.extend([
+            ("Data Explorer", ":material/travel_explore:"),
+            ("Pipeline", ":material/account_tree:"),
+        ])
     if "current_page" not in st.session_state:
         st.session_state.current_page = "Dashboard"
-    elif st.session_state.current_page == "Data Quality":
+    elif st.session_state.current_page in {"Data Quality", "Data Explorer", "Pipeline"} and not st.session_state.admin_tools_unlocked:
         st.session_state.current_page = "Dashboard"
 
     for label, icon in navigation_items:
@@ -573,17 +596,11 @@ with st.sidebar:
     st.caption(":material/warning_amber:  Exceedances")
     st.caption(":material/link_off:  Data gaps")
     st.caption(":material/menu_book:  Sources & limitations")
-    st.markdown("<div class='sidebar-divider'></div><div class='nav-section'>Infrastructure</div>", unsafe_allow_html=True)
-    
-    if db_manager.is_postgres_connected:
-        st.markdown("<div class='infra-badge'><span class='dot-green'></span><span>PostgreSQL: Online (5432)</span></div>", unsafe_allow_html=True)
-    else:
-        st.markdown("<div class='infra-badge'><span class='dot-red'></span><span style='color:#F87171;'>PostgreSQL: Offline</span></div>", unsafe_allow_html=True)
-
-    if db_manager.is_mongo_connected:
-        st.markdown("<div class='infra-badge'><span class='dot-green'></span><span>MongoDB Lake: Online (27017)</span></div>", unsafe_allow_html=True)
-    else:
-        st.markdown("<div class='infra-badge'><span class='dot-red'></span><span style='color:#F87171;'>MongoDB Lake: Offline</span></div>", unsafe_allow_html=True)
+    if st.session_state.admin_tools_unlocked:
+        st.markdown("<div class='sidebar-divider'></div><div class='nav-section'>Infrastructure</div>", unsafe_allow_html=True)
+        pg_status = "Online" if db_manager.is_postgres_connected else "Offline"
+        mongo_status = "Online" if db_manager.is_mongo_connected else "Offline"
+        st.caption(f"PostgreSQL: {pg_status} · MongoDB: {mongo_status}")
 
     # Student Profile (Matching CropLens User Badge in Bottom Left)
     st.markdown("""
@@ -609,11 +626,10 @@ st.markdown(f"""
 </div>
 """, unsafe_allow_html=True)
 
-# Connection Alerts if database services are offline
+# Keep public-facing failures concise; connection diagnostics remain available
+# only through the password-protected administrator tools.
 if not db_manager.is_postgres_connected:
-    st.error(f"⚠️ PostgreSQL Data Warehouse is offline: {db_manager.postgres_error}. Ensure PostgreSQL is running on port 5432 and credentials in .env are correct.")
-if not db_manager.is_mongo_connected:
-    st.warning(f"⚠️ MongoDB Raw Lake is offline: {db_manager.mongo_error}. Ensure MongoDB daemon is active on port 27017.")
+    st.info("Data is temporarily unavailable. Please check back after the next refresh.")
 
 
 # ==============================================================================
@@ -637,6 +653,16 @@ if page == "Dashboard":
 
     kpis = load_kpi_summary(start_date, end_date)
     dashboard_stats = load_pollutant_summary(dashboard_pollutant, start_date, end_date)
+    last_ingestion = get_last_ingestion_info()
+    if last_ingestion and last_ingestion.get("status") == "SUCCESS":
+        refreshed_at = pd.to_datetime(last_ingestion.get("end_time") or last_ingestion.get("start_time"), errors="coerce")
+        refreshed_text = refreshed_at.strftime("%d %b %Y, %I:%M %p") if pd.notna(refreshed_at) else "recently"
+        st.caption(
+            f"Data source: OpenAQ · Last refreshed: {refreshed_text} · "
+            f"Stations with {dashboard_pollutant_label} readings: {dashboard_stats['stations_count']}"
+        )
+    else:
+        st.caption("Data source: OpenAQ · Data will appear after the next refresh.")
 
     # EXACTLY 5 KPI CARDS IN A SINGLE ROW (CROPLENS AESTHETIC)
     k1, k2, k3, k4, k5 = st.columns(5)
@@ -824,7 +850,7 @@ if page == "Dashboard":
             st.markdown("""
             <div class="empty-state-box">
                 <h3>No Recent Observations</h3>
-                <p>Execute the pipeline from the <strong>Pipeline</strong> tab to load real observations.</p>
+                <p>Observations will appear after the next data refresh.</p>
             </div>
             """, unsafe_allow_html=True)
 
@@ -961,7 +987,7 @@ elif page == "Stations":
         st.markdown("""
         <div class="empty-state-box">
             <h3>No Observations Available for Station Comparison</h3>
-            <p>Ensure data is loaded in the PostgreSQL Data Warehouse. Run the pipeline from <strong>Pipeline</strong> tab.</p>
+            <p>Observations will appear after the next data refresh.</p>
         </div>
         """, unsafe_allow_html=True)
     else:

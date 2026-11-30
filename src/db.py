@@ -19,7 +19,10 @@ def _load_streamlit_secrets() -> None:
     try:
         import streamlit as st
 
-        for key in ("DATABASE_URL", "POSTGRES_SSLMODE", "MONGO_URI", "MONGO_DB", "OPENAQ_API_KEY"):
+        for key in (
+            "DATABASE_URL", "POSTGRES_SSLMODE", "MONGO_URI", "MONGO_DB",
+            "OPENAQ_API_KEY", "ADMIN_ACCESS_CODE",
+        ):
             if key in st.secrets and key not in os.environ:
                 os.environ[key] = str(st.secrets[key])
     except Exception:
