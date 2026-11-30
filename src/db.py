@@ -12,6 +12,22 @@ from dotenv import load_dotenv
 from src.utils import get_logger
 
 load_dotenv()
+
+
+def _load_streamlit_secrets() -> None:
+    """Expose Community Cloud secrets as environment variables before connecting."""
+    try:
+        import streamlit as st
+
+        for key in ("DATABASE_URL", "POSTGRES_SSLMODE", "MONGO_URI", "MONGO_DB", "OPENAQ_API_KEY"):
+            if key in st.secrets and key not in os.environ:
+                os.environ[key] = str(st.secrets[key])
+    except Exception:
+        # Local scripts and tests can continue using .env or normal environment variables.
+        pass
+
+
+_load_streamlit_secrets()
 logger = get_logger("db")
 
 BASE_DIR = Path(__file__).resolve().parent.parent
