@@ -570,20 +570,24 @@ with st.sidebar:
     else:
         selected_stations = ()
 
-    # Pollutant Filter
-    selected_pollutant = st.selectbox(
-        "Pollutant",
-        options=["pm25", "pm10", "no2", "so2", "co", "o3"],
-        index=0,
-        format_func=lambda x: {
-            "pm25": "PM2.5 (Fine Particulates)",
-            "pm10": "PM10 (Coarse Particulates)",
-            "no2": "NO2 (Nitrogen Dioxide)",
-            "so2": "SO2 (Sulfur Dioxide)",
-            "co": "CO (Carbon Monoxide)",
-            "o3": "O3 (Ground Ozone)"
-        }.get(x, x.upper())
-    )
+    # The Dashboard has its own pollutant selector and the Exceedances page
+    # deliberately shows every pollutant. Keep this selector only where it
+    # changes the station and time-series analysis.
+    selected_pollutant = "pm25"
+    if page in {"Stations", "Time-Series"}:
+        selected_pollutant = st.selectbox(
+            "Analysis pollutant",
+            options=["pm25", "pm10", "no2", "so2", "co", "o3"],
+            index=0,
+            format_func=lambda x: {
+                "pm25": "PM2.5 (Fine Particulates)",
+                "pm10": "PM10 (Coarse Particulates)",
+                "no2": "NO2 (Nitrogen Dioxide)",
+                "so2": "SO2 (Sulfur Dioxide)",
+                "co": "CO (Carbon Monoxide)",
+                "o3": "O3 (Ground Ozone)"
+            }.get(x, x.upper())
+        )
 
     # Date Range Filter
     date_col1, date_col2 = st.columns(2)
