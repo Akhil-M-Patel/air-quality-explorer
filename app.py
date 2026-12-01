@@ -10,7 +10,7 @@ import sys
 import os
 import hmac
 from pathlib import Path
-from datetime import datetime, date, timezone
+from datetime import datetime
 from typing import Dict, Any
 import pandas as pd
 import plotly.express as px
@@ -589,12 +589,10 @@ with st.sidebar:
             }.get(x, x.upper())
         )
 
-    # Date Range Filter
-    date_col1, date_col2 = st.columns(2)
-    with date_col1:
-        start_date = st.date_input("From", value=date(2025, 1, 1))
-    with date_col2:
-        end_date = st.date_input("To", value=datetime.now(timezone.utc).date())
+    # The app displays all stored OpenAQ data. Date filtering is intentionally
+    # disabled until the interface can communicate the available data period.
+    start_date = None
+    end_date = None
 
     st.markdown("<div class='sidebar-divider'></div><div class='nav-section'>Quality</div>", unsafe_allow_html=True)
     st.caption(":material/warning_amber:  Exceedances")
